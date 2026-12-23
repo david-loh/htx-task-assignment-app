@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { sql } from '../src/config/db.js';
-import { seedDatabase } from '../src/db/seed.js';
+import { sql } from '../../src/config/db';
+import { seedDatabase } from '../../src/db/seed';
 
 describe('Part 1: Core Database Schema & Seeding', () => {
   beforeAll(async () => {

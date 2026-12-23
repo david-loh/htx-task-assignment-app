@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { sql } from '../src/config/db.js';
+import { sql } from '../../src/config/db';
 
 describe('PostgreSQL Connection', () => {
   afterAll(async () => {
