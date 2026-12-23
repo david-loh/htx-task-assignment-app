@@ -7,7 +7,9 @@ import { seedDatabase } from '../src/db/seed.js';
 export async function setup(): Promise<void> {
   const databaseName = decodeURIComponent(new URL(env.DATABASE_URL).pathname.slice(1));
   if (!databaseName.endsWith('_test') || sql.options.database !== databaseName) {
-    throw new Error('Integration tests require a DATABASE_URL targeting a database ending in _test');
+    throw new Error(
+      'Integration tests require a DATABASE_URL targeting a database ending in _test'
+    );
   }
 
   execFileSync('npx', ['node-pg-migrate', 'up', '-m', 'migrations'], {
