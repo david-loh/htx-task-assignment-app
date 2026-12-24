@@ -18,5 +18,18 @@ services:
       timeout: 5s
       retries: 5
 
+  backend:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-task_assignment}
+      CORS_ORIGIN:
+    ports:
+      - "${PORT:-3000}:3000"
+
 volumes:
   pgdata:
