@@ -1,15 +1,18 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { sql } from '../src/config/db.js';
-import { seedDatabase } from '../src/db/seed.js';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { sql } from '../../src/config/db.js';
+import { seedDatabase } from '../../src/db/seed.js';
 
 describe('Part 1: Core Database Schema & Seeding', () => {
-  beforeAll(async () => {
-    await seedDatabase();
+  beforeEach(async () => {
+    await sql`TRUNCATE TABLE tasks RESTART IDENTITY CASCADE`;
   });
 
   afterAll(async () => {
-    await sql`DELETE FROM tasks`;
-    await sql.end();
+    try {
+      await sql`TRUNCATE TABLE tasks RESTART IDENTITY CASCADE`;
+    } finally {
+      await sql.end();
+    }
   });
 
   it('seeds developers and skills idempotently', async () => {
