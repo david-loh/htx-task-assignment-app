@@ -1,3 +1,5 @@
-import { type HttpHandler } from 'msw';
+import type { HttpHandler } from 'msw';
 
-export const handlers: HttpHandler[] = [];
+import { taskHandlers } from './handlers/tasks';
+
+export const handlers: HttpHandler[] = [...taskHandlers];
