@@ -18,6 +18,9 @@ export interface Task {
 
 export interface CreateTaskInput {
   title: string;
+  skills?: string[];
+  developerId?: number | null;
+  status?: TaskStatus;
 }
 
 export type UpdateTaskInput = { status: TaskStatus } | { developerId: number | null };
