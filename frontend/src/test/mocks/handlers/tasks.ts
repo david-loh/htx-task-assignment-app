@@ -3,7 +3,10 @@ import { http, HttpResponse } from 'msw/http';
 import { createdTask } from '@/test/fixtures/tasks';
 
 export const tasksUrl = '*/api/tasks';
+export const developersUrl = '*/api/developers';
 
 export const taskHandlers = [
+  http.get(tasksUrl, () => HttpResponse.json({ data: [] })),
+  http.get(developersUrl, () => HttpResponse.json({ data: [] })),
   http.post(tasksUrl, () => HttpResponse.json({ data: createdTask }, { status: 201 })),
 ];
