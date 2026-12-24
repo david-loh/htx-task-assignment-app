@@ -21,7 +21,7 @@ function openPage() {
   return { user, title, submit };
 }
 
-test('creates consecutive tasks and clears the title after each successful save', async () => {
+test('navigates to the task list after successfully creating a task', async () => {
   const requests: unknown[] = [];
   server.use(
     http.post(tasksUrl, async ({ request }) => {
@@ -33,17 +33,11 @@ test('creates consecutive tasks and clears the title after each successful save'
 
   await user.type(title, '  Design  ');
   await user.click(submit);
-  expect(await screen.findByText('Task created successfully')).toBeInTheDocument();
-  expect(title).toHaveValue('');
-  expect(title).toHaveFocus();
-
-  await user.type(title, 'Implement');
-  await user.click(submit);
   await waitFor(() => {
-    expect(title).toHaveValue('');
+    expect(window.location.pathname).toBe('/tasks');
   });
-  expect(requests).toEqual([{ title: 'Design' }, { title: 'Implement' }]);
-  expect(window.location.pathname).toBe('/tasks/new');
+  expect(screen.queryByText('Task created successfully')).not.toBeInTheDocument();
+  expect(requests).toEqual([{ title: 'Design' }]);
 });
 
 test('protects the draft and prevents duplicate requests while saving', async () => {
@@ -94,6 +88,7 @@ test('shows the server error and preserves the title for a manual retry', async 
   expect(title).toHaveValue('Design');
   expect(title).not.toHaveAttribute('readonly');
   await user.click(submit);
-  expect(await screen.findByText('Task created successfully')).toBeInTheDocument();
-  expect(title).toHaveValue('');
+  await waitFor(() => {
+    expect(window.location.pathname).toBe('/tasks');
+  });
 });

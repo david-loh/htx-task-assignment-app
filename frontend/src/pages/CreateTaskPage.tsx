@@ -1,5 +1,6 @@
-import { Alert, App, Form, Typography } from 'antd';
+import { Alert, Form, Typography } from 'antd';
 import { useRef } from 'react';
+import { useNavigate } from 'react-router';
 
 import { TaskForm } from '@/features/tasks/components/TaskForm';
 import { useCreateTask } from '@/features/tasks/useCreateTask';
@@ -7,7 +8,7 @@ import type { CreateTaskInput } from '@/types/task';
 
 export function CreateTaskPage() {
   const [form] = Form.useForm<CreateTaskInput>();
-  const { message } = App.useApp();
+  const navigate = useNavigate();
   const { mutate, isPending, error } = useCreateTask();
   const saving = useRef(false);
 
@@ -17,9 +18,7 @@ export function CreateTaskPage() {
     saving.current = true;
     mutate(input, {
       onSuccess: () => {
-        form.setFieldValue('title', '');
-        form.focusField('title');
-        void message.success('Task created successfully');
+        void navigate('/tasks');
       },
       onSettled: () => {
         saving.current = false;

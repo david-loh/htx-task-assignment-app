@@ -1,4 +1,10 @@
-export type TaskStatus = 'To-do' | 'In-Progress' | 'Done';
+export const TASK_STATUSES = ['To-do', 'In-Progress', 'Done'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export interface Skill {
+  id: number;
+  name: string;
+}
 
 export interface Task {
   id: number;
@@ -6,10 +12,12 @@ export interface Task {
   status: TaskStatus;
   developerId: number | null;
   assignee: { id: number; name: string } | null;
-  skills: { id: number; name: string }[];
+  skills: Skill[];
   createdAt: string;
 }
 
 export interface CreateTaskInput {
   title: string;
 }
+
+export type UpdateTaskInput = { status: TaskStatus } | { developerId: number | null };

@@ -1,0 +1,256 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ConfigProvider } from 'antd';
+import { http, HttpResponse } from 'msw/http';
+import { afterEach, expect, test } from 'vitest';
+
+import App from '@/App';
+import { createdTask } from '@/test/fixtures/tasks';
+import { developersUrl, tasksUrl } from '@/test/mocks/handlers/tasks';
+import { server } from '@/test/mocks/server';
+
+const frontend = { id: 1, name: 'Frontend' };
+const backend = { id: 2, name: 'Backend' };
+const alice = { id: 1, name: 'Alice', skills: [frontend] };
+const carol = { id: 2, name: 'Carol', skills: [frontend, backend] };
+const fullStackTask = {
+  ...createdTask,
+  id: 2,
+  title: 'Build a profile editor',
+  skills: [frontend, backend],
+  developerId: carol.id,
+  assignee: { id: carol.id, name: carol.name },
+};
+
+afterEach(() => {
+  window.history.replaceState(null, '', '/');
+});
+
+function openPage(withTasks = true) {
+  if (withTasks) {
+    server.use(
+      http.get(tasksUrl, () => HttpResponse.json({ data: [createdTask, fullStackTask] })),
+      http.get(developersUrl, () => HttpResponse.json({ data: [alice, carol] }))
+    );
+  }
+  window.history.replaceState(null, '', '/tasks');
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <App />
+    </ConfigProvider>
+  );
+  return userEvent.setup();
+}
+
+function status(title = createdTask.title) {
+  return screen.getByRole('combobox', { name: `Status for ${title}` });
+}
+
+function assignee(title = createdTask.title) {
+  return screen.getByRole('combobox', { name: `Assignee for ${title}` });
+}
+
+function selectCell(control: HTMLElement) {
+  const cell = control.closest('td');
+  if (!cell) throw new Error('Expected a select inside a table cell');
+  return within(cell);
+}
+
+async function choose(
+  user: ReturnType<typeof userEvent.setup>,
+  select: HTMLElement,
+  label: string
+) {
+  await user.click(select);
+  const listbox = await screen.findByRole('listbox');
+  await user.click(within(listbox).getByRole('option', { name: label }));
+}
+
+function serverError(message: string) {
+  return HttpResponse.json({ error: { message } }, { status: 500 });
+}
+
+test('lists task details and offers only developers with every required skill', async () => {
+  const user = openPage();
+  const table = await screen.findByRole('table', { name: 'Tasks' });
+  expect(
+    within(table)
+      .getAllByRole('columnheader')
+      .map((cell) => cell.textContent)
+  ).toEqual(['Task Title', 'Skills', 'Status', 'Assignee']);
+  expect(within(table).getByText('Frontend, Backend')).toBeInTheDocument();
+  expect(within(table).getByText('No required skills')).toBeInTheDocument();
+  expect(selectCell(status()).getByText('To-do')).toBeInTheDocument();
+  expect(selectCell(assignee()).getByText('Unassigned')).toBeInTheDocument();
+  expect(selectCell(assignee(fullStackTask.title)).getByText('Carol')).toBeInTheDocument();
+  await waitFor(() => {
+    expect(assignee()).toBeEnabled();
+  });
+  await user.click(assignee());
+  expect(
+    within(await screen.findByRole('listbox')).getByRole('option', { name: 'Alice' })
+  ).toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  await user.click(assignee(fullStackTask.title));
+  const eligible = within(await screen.findByRole('listbox'));
+  expect(eligible.getByRole('option', { name: 'Carol' })).toBeInTheDocument();
+  expect(eligible.queryByRole('option', { name: 'Alice' })).toBeNull();
+});
+
+test('sends one field per edit and displays the saved status, assignment and unassignment', async () => {
+  const user = openPage();
+  const requests: unknown[] = [];
+  server.use(
+    http.patch(`${tasksUrl}/1`, async ({ request }) => {
+      const body: unknown = await request.json();
+      requests.push(body);
+      const assigned = requests.length === 2;
+      return HttpResponse.json({
+        data: {
+          ...createdTask,
+          status: 'In-Progress',
+          developerId: assigned ? alice.id : null,
+          assignee: assigned ? { id: alice.id, name: alice.name } : null,
+        },
+      });
+    })
+  );
+  await screen.findByRole('table');
+  await choose(user, status(), 'In-Progress');
+  await selectCell(status()).findByText('In-Progress');
+  await waitFor(() => {
+    expect(assignee()).toBeEnabled();
+  });
+  await choose(user, assignee(), 'Alice');
+  await selectCell(assignee()).findByText('Alice');
+  await choose(user, assignee(), 'Unassigned');
+  await selectCell(assignee()).findByText('Unassigned');
+  expect(selectCell(status()).getByText('In-Progress')).toBeInTheDocument();
+  expect(requests).toEqual([{ status: 'In-Progress' }, { developerId: 1 }, { developerId: null }]);
+});
+
+test('retains the confirmed value and permits retry after a failed edit', async () => {
+  const user = openPage();
+  server.use(
+    http.patch(`${tasksUrl}/1`, () => serverError('Unable to update task'), { once: true }),
+    http.patch(`${tasksUrl}/1`, () =>
+      HttpResponse.json({ data: { ...createdTask, status: 'Done' } })
+    )
+  );
+  await screen.findByRole('table');
+  await choose(user, status(), 'Done');
+  const error = await screen.findByRole('alert');
+  expect(error).toHaveTextContent('Unable to update task');
+  expect(selectCell(status()).getByText('To-do')).toBeInTheDocument();
+  await choose(user, status(), 'Done');
+  await selectCell(status()).findByText('Done');
+  expect(error).not.toBeInTheDocument();
+});
+
+test('blocks a second edit on a saving row and preserves concurrent edits on separate rows', async () => {
+  const user = openPage();
+  const requests: string[] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  server.use(
+    http.patch(`${tasksUrl}/:id`, async ({ params }) => {
+      const id = String(params.id);
+      requests.push(id);
+      if (id === '1') await pending;
+      return HttpResponse.json({
+        data: { ...(id === '1' ? createdTask : fullStackTask), status: 'Done' },
+      });
+    })
+  );
+  await screen.findByRole('table');
+  try {
+    await choose(user, status(), 'Done');
+    await waitFor(() => {
+      expect(requests).toEqual(['1']);
+    });
+    expect(selectCell(status()).getByText('To-do')).toBeInTheDocument();
+    expect(status()).toBeDisabled();
+    expect(assignee()).toBeDisabled();
+    await user.click(status());
+    expect(status()).toHaveAttribute('aria-expanded', 'false');
+    await choose(user, status(fullStackTask.title), 'Done');
+    await selectCell(status(fullStackTask.title)).findByText('Done');
+  } finally {
+    finish();
+  }
+  await selectCell(status()).findByText('Done');
+  expect(selectCell(status(fullStackTask.title)).getByText('Done')).toBeInTheDocument();
+  expect(requests).toEqual(['1', '2']);
+});
+
+test('shows loading before the empty state and links to the create form', async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  server.use(
+    http.get(tasksUrl, async () => {
+      await pending;
+      return HttpResponse.json({ data: [] });
+    })
+  );
+  openPage(false);
+  try {
+    expect(screen.getByText('Loading tasks…')).toBeInTheDocument();
+  } finally {
+    finish();
+  }
+  expect(await screen.findByText('No tasks yet')).toBeInTheDocument();
+  expect(
+    within(screen.getByRole('main')).getByRole('link', { name: 'Create Task' })
+  ).toHaveAttribute('href', '/tasks/new');
+});
+
+test('retries a failed task list read', async () => {
+  server.use(http.get(tasksUrl, () => serverError('Unable to load tasks'), { once: true }));
+  const user = openPage(false);
+  expect(await screen.findByText('Unable to load tasks')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Retry tasks' }));
+  expect(await screen.findByText('No tasks yet')).toBeInTheDocument();
+});
+
+test('keeps status editing available when developers fail to load and retries their read', async () => {
+  server.use(
+    http.get(tasksUrl, () => HttpResponse.json({ data: [createdTask] })),
+    http.get(developersUrl, () => serverError('Unable to load developers'), { once: true }),
+    http.get(developersUrl, () => HttpResponse.json({ data: [alice] }))
+  );
+  const user = openPage(false);
+  expect(await screen.findByText('Unable to load developers')).toBeInTheDocument();
+  expect(status()).toBeEnabled();
+  expect(assignee()).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Retry developers' }));
+  await waitFor(() => {
+    expect(assignee()).toBeEnabled();
+  });
+  await user.click(assignee());
+  expect(
+    within(await screen.findByRole('listbox')).getByRole('option', { name: 'Alice' })
+  ).toBeInTheDocument();
+});
+
+test('shows a newly created task after returning to an already visited list', async () => {
+  let tasks: (typeof createdTask)[] = [];
+  server.use(
+    http.get(tasksUrl, () => HttpResponse.json({ data: tasks })),
+    http.post(tasksUrl, () => {
+      tasks = [createdTask];
+      return HttpResponse.json({ data: createdTask }, { status: 201 });
+    })
+  );
+  const user = openPage(false);
+  expect(await screen.findByText('No tasks yet')).toBeInTheDocument();
+  await user.click(within(screen.getByRole('main')).getByRole('link', { name: 'Create Task' }));
+  await user.type(screen.getByRole('textbox', { name: 'Task title' }), createdTask.title);
+  await user.click(screen.getByRole('button', { name: 'Create' }));
+  expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeInTheDocument();
+  expect(window.location.pathname).toBe('/tasks');
+  expect(await screen.findByRole('rowheader', { name: createdTask.title })).toBeInTheDocument();
+});
