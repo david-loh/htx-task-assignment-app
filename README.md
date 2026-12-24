@@ -1,6 +1,6 @@
 # Task Assignment Application
 
-A REST API for tracking tasks and assigning them to developers based on required skills. Built with TypeScript, Node.js, Express 5 and PostgreSQL 16.
+The REST API tracks tasks and assigns them to developers based on required skills. It uses TypeScript, Node.js, Express 5 and PostgreSQL 16. The React frontend currently renders a placeholder heading.
 
 ## Getting Started
 
@@ -10,8 +10,11 @@ Docker with the Compose plugin is the only prerequisite. For custom settings, co
 docker compose up --build
 ```
 
+- **Frontend** `http://localhost:5173` (host port configurable via `FRONTEND_PORT`)
 - **API base URL** `http://localhost:3000/api` (host port configurable via `PORT`)
 - **PostgreSQL** `localhost:5432`
+
+Compose derives the backend's allowed browser origin (`CORS_ORIGIN`) and the frontend's API URL (`VITE_API_BASE_URL`) from these host ports. Override both URLs in the root `.env` when using a different hostname. Vite reads `VITE_*` values at build time, so keep secrets out of them and rebuild the frontend after changes.
 
 The backend container applies pending migrations and seeds the developer and skill catalogue on startup. Repeated seeding preserves tasks and avoids duplicate catalogue entries.
 
@@ -96,6 +99,10 @@ Errors include `error.message`. When a developer lacks required skills, the mess
 
 ## Design Decisions
 
+### Frontend
+
+The [React shell](frontend/src/App.tsx) sets up Ant Design for shared UI configuration, a TanStack Query client for server data and React Router's declarative `BrowserRouter` for browser history. Each mount gets its own query cache so tests stay isolated. Vite builds static assets, and `serve -s` returns the entry document for direct visits to client routes.
+
 ### Request handling and eligibility
 
 Express 5 forwards rejected async route handlers to shared error middleware, keeping HTTP error mapping out of the services. Zod validates external input and supplies the task service's TypeScript types from the same [request schemas](backend/src/schemas/taskSchemas.ts).
@@ -123,7 +130,30 @@ Postgres.js keeps parameterised SQL and transaction boundaries together in the [
 
 ## Development & Testing
 
-Local development requires npm and Node.js 22.x (22.18 or later). Commands below start at the repository root and use PostgreSQL via Docker Compose.
+Local development requires npm and Node.js 22.x (22.18 or later). Start each command block at the repository root.
+
+### Local frontend
+
+The shell and its smoke test run without the API or PostgreSQL. Vite reads the root `.env` and uses port 5173. If the containerised frontend occupies that port, stop it with `docker compose stop frontend`.
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Run the frontend checks from a second terminal after installation.
+
+```sh
+cd frontend
+npm run typecheck
+npm run lint
+npm run format:check
+npm run test
+npm run build
+```
+
+Vitest and React Testing Library mount the shell in jsdom. MSW intercepts network requests and reports any without a matching handler.
 
 ### Local API
 
@@ -139,7 +169,7 @@ npm run seed
 npm run dev
 ```
 
-### Tests
+### Backend tests
 
 **Integration tests truncate task data.** The root `.env.test` must target a dedicated database (`task_assignment_test` by default) with matching PostgreSQL credentials. Setup checks the resolved database name for the `_test` suffix before migration and seeding.
 
@@ -156,4 +186,4 @@ Compose creates the test database only on a fresh volume. If it is missing, run 
 
 ## Limitations
 
-- The API has no authentication and reflects the requesting origin unless `CORS_ORIGIN` is set. The default credentials and published ports are intended for local use.
+- The API has no authentication. Compose sets `CORS_ORIGIN` to the frontend origin by default. A local API process reflects the requesting origin when `CORS_ORIGIN` is unset. The default credentials and published ports are intended for local use.
