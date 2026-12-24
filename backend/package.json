@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "migrate:up": "node-pg-migrate up -m migrations",
-    "migrate:down": "node-pg-migrate down -m migrations",
+    "migrate:up": "DOTENV_CONFIG_PATH=../.env node --import dotenv/config ./node_modules/node-pg-migrate/bin/node-pg-migrate.js up -m migrations",
+    "migrate:down": "DOTENV_CONFIG_PATH=../.env node --import dotenv/config ./node_modules/node-pg-migrate/bin/node-pg-migrate.js down -m migrations",
     "seed": "tsx src/db/seed.ts",
     "lint": "eslint tests src",
     "lint:fix": "eslint src tests --fix",
