@@ -250,7 +250,7 @@ test('shows a newly created task after returning to an already visited list', as
   await user.click(within(screen.getByRole('main')).getByRole('link', { name: 'Create Task' }));
   await user.type(screen.getByRole('textbox', { name: 'Task title' }), createdTask.title);
   await user.click(screen.getByRole('button', { name: 'Create' }));
-  expect(await screen.findByText('Task created successfully')).toBeInTheDocument();
-  await user.click(screen.getByRole('link', { name: 'Tasks' }));
+  expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeInTheDocument();
+  expect(window.location.pathname).toBe('/tasks');
   expect(await screen.findByRole('rowheader', { name: createdTask.title })).toBeInTheDocument();
 });
