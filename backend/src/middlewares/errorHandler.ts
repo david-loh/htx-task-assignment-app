@@ -2,7 +2,11 @@ import type { NextFunction, Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { ZodError } from 'zod';
 import { logger } from '../config/logger.js';
-import { InvalidInputError, NotFoundError } from '../errors/applicationErrors.js';
+import {
+  InvalidInputError,
+  NotFoundError,
+  TaskStatusConflictError,
+} from '../errors/applicationErrors.js';
 
 export function notFoundHandler(req: Request, _res: Response, next: NextFunction): void {
   next(new NotFoundError(`Route not found: ${req.method} ${req.originalUrl}`));
@@ -50,6 +54,11 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
         })),
       },
     });
+    return;
+  }
+
+  if (err instanceof TaskStatusConflictError) {
+    res.status(StatusCodes.CONFLICT).json({ error: { code: err.code, message: err.message } });
     return;
   }
 

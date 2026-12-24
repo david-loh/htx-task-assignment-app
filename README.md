@@ -16,7 +16,9 @@ docker compose up --build
 
 Compose derives the backend's allowed browser origin (`CORS_ORIGIN`) and the frontend's API URL (`VITE_API_BASE_URL`) from these host ports. Override both URLs in the root `.env` when using a different hostname. Vite reads `VITE_*` values at build time, so keep secrets out of them and rebuild the frontend after changes.
 
-The backend container applies pending migrations and seeds the developer and skill catalogue on startup. Repeated seeding preserves tasks and avoids duplicate catalogue entries.
+Set `MAX_TASK_DEPTH` in the root `.env` before startup. It defaults to 5 and must be an integer from 3 to 10. Invalid values prevent startup. The root counts as level 1 (depth 0 in the wireframe). Lowering the limit affects new trees only. Existing deeper tasks remain readable and editable.
+
+The backend container applies pending migrations and seeds developers and skills on startup. Repeated seeding preserves tasks and avoids duplicates.
 
 If overriding `POSTGRES_*`, use URI-safe values. Changing these variables does not reconfigure an existing database volume.
 
@@ -29,10 +31,10 @@ Paths are relative to `/api`. Resource responses wrap a single object or an arra
 | Method | Path              | Success | Response                                     |
 | ------ | ----------------- | ------- | -------------------------------------------- |
 | GET    | `/health`         | 200     | `{"status":"ok"}` for HTTP availability only |
-| GET    | `/tasks`          | 200     | Tasks ordered by creation time, then ID      |
-| GET    | `/tasks/:id`      | 200     | Task                                         |
-| POST   | `/tasks`          | 201     | Created task                                 |
-| PATCH  | `/tasks/:id`      | 200     | Updated task                                 |
+| GET    | `/tasks`          | 200     | Root tasks with nested descendants           |
+| GET    | `/tasks/:id`      | 200     | Requested task and all its descendants       |
+| POST   | `/tasks`          | 201     | Created task tree                            |
+| PATCH  | `/tasks/:id`      | 200     | Updated task only, without `subtasks`        |
 | GET    | `/developers`     | 200     | Developers ordered by ID                     |
 | GET    | `/developers/:id` | 200     | Developer                                    |
 | GET    | `/skills`         | 200     | Skills ordered by ID                         |
@@ -45,13 +47,16 @@ Paths are relative to `/api`. Resource responses wrap a single object or an arra
 | Field         | Type              | POST                | PATCH    | Constraints                                                                                  |
 | ------------- | ----------------- | ------------------- | -------- | -------------------------------------------------------------------------------------------- |
 | `title`       | string            | Required            | —        | 1–500 characters after trimming                                                              |
-| `skills`      | string[]          | Defaults to `[]`    | —        | Catalogue names, each 1–100 characters after trimming. Matching ignores case and duplicates. |
+| `skills`      | string[]          | Defaults to `[]`    | —        | Existing names, each  1–100 characters after trimming. Matching ignores case and duplicates. |
 | `developerId` | integer or `null` | Defaults to `null`  | Optional | Existing developer ID or `null` for no assignee                                              |
 | `status`      | string            | Defaults to `To-do` | Optional | `To-do`, `In-Progress` or `Done`                                                             |
+| `subtasks`    | task[]            | Defaults to `[]`    | —        | Nested creation objects with the same fields and independent defaults                         |
 
-A task may be unassigned or have one assignee. On creation or reassignment, the selected developer must have **all required skills**. Any existing developer qualifies when the task has no skill requirements.
+Submit one new root and its nested `subtasks` in a single POST. Nesting defines the relationships. The server generates all IDs and rejects client-supplied `id` and `parentId`. Omit `subtasks` or use `[]` for a leaf.
 
-PATCH requires `developerId`, `status` or both. Omitted fields retain their values. An invalid combined update changes neither field. All status transitions are allowed, including reopening a completed task.
+Each task has its own skills, assignee and status. Nothing is inherited or combined across levels. An assignee must have **all skills required by that task**. With no requirements, any existing developer qualifies. Omitted or empty skills currently mean no requirements. LLM skill identification is deferred.
+
+PATCH requires `developerId`, `status` or both. Omitted fields retain their values. An invalid combined update changes neither field. Complete tasks from the leaves up. To reopen a subtask, first reopen any completed ancestors from the root down. Status changes never propagate.
 
 | Request            | Example body                                                                        |
 | ------------------ | ----------------------------------------------------------------------------------- |
@@ -59,11 +64,29 @@ PATCH requires `developerId`, `status` or both. Omitted fields retain their valu
 | `PATCH /tasks/:id` | `{"status":"In-Progress"}`                                                          |
 | `PATCH /tasks/:id` | `{"developerId":null}`                                                              |
 
+**Single Save example.** The parent requires Frontend, the first child requires Backend and the other tasks have no skill requirements. All four can be drafted before any task has a database ID.
+
+```json
+{
+  "title": "Build dashboard",
+  "skills": ["Frontend"],
+  "subtasks": [
+    {
+      "title": "Expose metrics API",
+      "skills": ["Backend"],
+      "subtasks": [{ "title": "Document response fields" }]
+    },
+    { "title": "Review dashboard" }
+  ]
+}
+```
+
 ### Resource responses
 
-- **Skill** objects contain `id` and `name`. All `skills` arrays use catalogue names and sort by skill ID.
+- **Skill** objects contain `id` and `name`. Responses use the stored skill names and sort skills by ID.
 - **Developer** objects contain `id`, `name` and `skills`.
 - **Task** responses include a compact `assignee` object with only `id` and `name`. Unassigned tasks have `null` for both `assignee` and `developerId`.
+- Every task includes `parentId` (`null` for roots). GET and POST include `subtasks` recursively, with `[]` for leaves. The list returns each task once, ordered among its siblings by creation time then ID.
 
 **Task response** (`201 Created`)
 
@@ -71,6 +94,8 @@ PATCH requires `developerId`, `status` or both. Omitted fields retain their valu
 {
   "data": {
     "id": 1,
+    "parentId": null,
+    "subtasks": [],
     "title": "Connect the dashboard",
     "status": "To-do",
     "developerId": 3,
@@ -97,6 +122,8 @@ Errors include `error.message`. When a developer lacks required skills, the mess
 }
 ```
 
+Invalid trees return HTTP 400, missing developers 404 and oversized bodies 413. A conflicting PATCH returns HTTP 409 with `error.code` set to `INCOMPLETE_SUBTASKS` or `PARENT_TASK_DONE` and a user-facing message.
+
 ## Design Decisions
 
 ### Frontend
@@ -117,14 +144,31 @@ erDiagram
     skills ||--o{ developer_skills : identifies
     developers o|--o{ tasks : handles
     tasks ||--o{ task_skills : requires
+    tasks o|--o{ tasks : contains
     skills ||--o{ task_skills : identifies
 ```
 
-Separate junction tables distinguish skills a developer has from skills a task requires while sharing one catalogue. Composite primary keys prevent duplicate links. Unique indexes on `LOWER(name)` prevent case variants of developer and skill names. A status constraint rejects invalid values, and deleting a developer clears the assignment without deleting the task.
+Developers and tasks reference the same skill records through separate junction tables. This keeps developer qualifications independent of task requirements. Composite primary keys prevent duplicate links. Unique indexes on `LOWER(name)` prevent case variants of developer and skill names. A status constraint rejects invalid values, and deleting a developer clears the assignment without deleting the task.
+
+### Part 4 — Task hierarchy
+
+**Assessment requirements.** Subtasks have the same properties as tasks (4.1). Completion requires all descendants to be Done (4.2). The backend supports the single Save action in the nested creation form (4.3). The React form is deferred.
+
+**Backend assumptions and design decisions**
+
+- **Validation.** To avoid a database lookup per task, the service fetches all requested skills in one query and all referenced developers in another. It skips either query when unnecessary. Each assignee is checked against that task's own requirements.
+- **Atomic creation.** After validation, one transaction inserts parents before children so each child can reference its parent's generated ID. Skill links are inserted together. A failed write rolls back the entire tree.
+- **Hierarchy and deletion.** An indexed nullable `tasks.parent_id` keeps existing tasks as roots. A foreign key, self-reference check and trigger enforce parent-first inserts and immutable links, preventing cycles. Database deletion cascades through the selected subtree and its skill links. Shared developers, skills and surviving task statuses are unchanged.
+- **Limits.** The wireframe's three levels are illustrative. The configured depth (default 5, range 3–10), 100 tasks per POST including the root, and Express's 100 KB JSON limit bound creation work. Reads always return the complete branch.
+- **Reads.** The unpaginated list uses one joined query and assembles trees in linear time. PostgreSQL's recursive CTEs retrieve a single branch in one query. The existing SQL client supports both queries without a separate tree library.
+- **Completion.** The API maintains the rule continuously. A task can start Done only if every descendant starts Done. Reopening requires an open parent. Checking each direct relationship at creation and on changes covers all levels. Repeating a status is allowed, and assignment changes remain independent.
+- **Concurrency.** A status PATCH locks the immediate parent, if any, then the target. Reopening checks the locked parent. Completion uses a fresh Read Committed query after locking to see any child changes committed while waiting. This serializes competing updates on adjacent tasks. Direct SQL writes can bypass the application rule.
+
+**Deferred operations.** There is no append, reparent or delete API. A future append operation should require reopening a completed parent first. A future delete UI should confirm descendant removal.
 
 ### Transactions and migrations
 
-Postgres.js keeps parameterised SQL and transaction boundaries together in the [task repository](backend/src/repositories/taskRepo.ts). A task and its skill links commit together. PATCH updates only supplied columns, so concurrent changes to status and assignment preserve each other. Reading the result before releasing the row lock gives each caller the version it wrote.
+Postgres.js keeps parameterised SQL and transaction boundaries together in the [task repository](backend/src/repositories/taskRepo.ts). PATCH updates only supplied columns, so concurrent changes to status and assignment preserve each other. Reading the result before releasing the row lock gives each caller the version it wrote.
 
 `node-pg-migrate` applies the same versioned [SQL migrations](backend/migrations/) during container startup and integration tests. Running migrations at startup removes a separate deployment step but requires schema modification privileges for the API's database user.
 

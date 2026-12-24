@@ -8,7 +8,7 @@ interface DeveloperRow {
   skills: Skill[] | string;
 }
 
-async function selectDevelopers(id?: number): Promise<Developer[]> {
+async function selectDevelopers(ids?: number[]): Promise<Developer[]> {
   const rows = await sql<DeveloperRow[]>`
     SELECT d.id, d.name,
       COALESCE(
@@ -19,11 +19,19 @@ async function selectDevelopers(id?: number): Promise<Developer[]> {
     FROM developers d
     LEFT JOIN developer_skills ds ON ds.developer_id = d.id
     LEFT JOIN skills s ON s.id = ds.skill_id
-    ${id === undefined ? sql`` : sql`WHERE d.id = ${id}`}
+    ${ids === undefined ? sql`` : sql`WHERE d.id IN ${sql(ids)}`}
     GROUP BY d.id
     ORDER BY d.id
   `;
   return rows.map((row) => ({ id: row.id, name: row.name, skills: parseSkills(row.skills) }));
+}
+
+/**
+ * @param ids - Developer IDs referenced by the submitted hierarchy.
+ * @returns Matching developers with their skills. Missing IDs are omitted.
+ */
+export function findDevelopersByIds(ids: number[]): Promise<Developer[]> {
+  return ids.length ? selectDevelopers(ids) : Promise.resolve([]);
 }
 
 /**
@@ -38,6 +46,6 @@ export function findAllDevelopers(): Promise<Developer[]> {
  * @returns The matching developer and skills, or null if absent.
  */
 export async function findDeveloperById(id: number): Promise<Developer | null> {
-  const [developer] = await selectDevelopers(id);
+  const [developer] = await selectDevelopers([id]);
   return developer ?? null;
 }

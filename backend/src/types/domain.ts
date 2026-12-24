@@ -17,6 +17,7 @@ export interface TaskAssignee {
   name: string;
 }
 export interface Task {
+  parentId: number | null;
   id: number;
   title: string;
   status: TaskStatus;
@@ -24,4 +25,8 @@ export interface Task {
   assignee: TaskAssignee | null;
   skills: Skill[];
   createdAt: string;
+}
+
+export interface TaskTree extends Task {
+  subtasks: TaskTree[];
 }
