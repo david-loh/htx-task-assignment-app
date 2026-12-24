@@ -1,5 +1,5 @@
-import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 // Load test defaults before global setup and workers import the application config.
