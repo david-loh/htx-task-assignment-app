@@ -6,7 +6,10 @@ import * as taskRepo from '../../src/repositories/taskRepo.js';
 import { createTask, updateTask } from '../../src/services/taskService.js';
 import type { Task } from '../../src/types/domain.js';
 
-vi.mock('../../src/repositories/developerRepo.js', () => ({ findDeveloperById: vi.fn() }));
+vi.mock('../../src/repositories/developerRepo.js', () => ({
+  findDeveloperById: vi.fn(),
+  findDevelopersByIds: vi.fn(),
+}));
 vi.mock('../../src/repositories/skillRepo.js', () => ({ findSkillsByNormalizedNames: vi.fn() }));
 vi.mock('../../src/repositories/taskRepo.js', () => ({
   findTaskById: vi.fn(),
@@ -17,6 +20,7 @@ vi.mock('../../src/repositories/taskRepo.js', () => ({
 const backend = { id: 2, name: 'Backend' };
 const task: Task = {
   id: 1,
+  parentId: null,
   title: 'Save profile',
   status: 'To-do',
   skills: [backend],
@@ -30,8 +34,8 @@ describe('task assignment', () => {
     vi.resetAllMocks();
   });
 
-  it('uses default values and skips catalog and developer lookups for an unassigned task without skills', async () => {
-    const created = { ...task, skills: [] };
+  it('uses default values and skips skill and developer lookups for an unassigned task without skills', async () => {
+    const created = { ...task, skills: [], subtasks: [] };
     vi.mocked(taskRepo.insertTask).mockResolvedValue(created);
 
     await expect(createTask({ title: '  Save profile  ' })).resolves.toEqual(created);
@@ -39,20 +43,24 @@ describe('task assignment', () => {
       title: task.title,
       status: 'To-do',
       developerId: null,
+      subtasks: [],
       skillIds: [],
     });
+    expect(developerRepo.findDevelopersByIds).not.toHaveBeenCalled();
     expect(skillRepo.findSkillsByNormalizedNames).not.toHaveBeenCalled();
     expect(developerRepo.findDeveloperById).not.toHaveBeenCalled();
   });
 
   it('persists canonical skill IDs when a developer has every required skill', async () => {
-    const assigned: Task = { ...task, developerId: 2, assignee: { id: 2, name: 'Bob' } };
+    const assigned = { ...task, subtasks: [], developerId: 2, assignee: { id: 2, name: 'Bob' } };
     vi.mocked(skillRepo.findSkillsByNormalizedNames).mockResolvedValue([backend]);
-    vi.mocked(developerRepo.findDeveloperById).mockResolvedValue({
-      id: 2,
-      name: 'Bob',
-      skills: [backend],
-    });
+    vi.mocked(developerRepo.findDevelopersByIds).mockResolvedValue([
+      {
+        id: 2,
+        name: 'Bob',
+        skills: [backend],
+      },
+    ]);
     vi.mocked(taskRepo.insertTask).mockResolvedValue(assigned);
 
     await expect(
@@ -63,6 +71,7 @@ describe('task assignment', () => {
       title: task.title,
       status: 'To-do',
       developerId: 2,
+      subtasks: [],
       skillIds: [backend.id],
     });
   });
@@ -76,7 +85,7 @@ describe('task assignment', () => {
   });
 
   it('requires the assigned developer to exist even when no skills are required', async () => {
-    vi.mocked(developerRepo.findDeveloperById).mockResolvedValue(null);
+    vi.mocked(developerRepo.findDevelopersByIds).mockResolvedValue([]);
 
     await expect(createTask({ title: task.title, developerId: 99 })).rejects.toThrow(NotFoundError);
     expect(taskRepo.insertTask).not.toHaveBeenCalled();
@@ -106,5 +115,35 @@ describe('task assignment', () => {
   it('reports a task that is missing when an update executes', async () => {
     vi.mocked(taskRepo.updateTaskById).mockResolvedValue(null);
     await expect(updateTask(99, { status: 'Done' })).rejects.toThrow(NotFoundError);
+  });
+
+  it('loads repeated developers and skills once for the entire tree', async () => {
+    vi.mocked(skillRepo.findSkillsByNormalizedNames).mockResolvedValue([backend]);
+    vi.mocked(developerRepo.findDevelopersByIds).mockResolvedValue([
+      { id: 2, name: 'Bob', skills: [backend] },
+    ]);
+    const child = { title: 'Child', skills: ['BACKEND', 'Backend'], developerId: 2 };
+    await createTask({ ...child, subtasks: [child, { ...child, subtasks: [child] }] });
+    expect(skillRepo.findSkillsByNormalizedNames).toHaveBeenCalledExactlyOnceWith(['backend']);
+    expect(developerRepo.findDevelopersByIds).toHaveBeenCalledExactlyOnceWith([2]);
+  });
+
+  it('checks a nested assignee against the skills of that task even when a sibling needs different skills', async () => {
+    const frontend = { id: 1, name: 'Frontend' };
+    vi.mocked(skillRepo.findSkillsByNormalizedNames).mockResolvedValue([frontend, backend]);
+    vi.mocked(developerRepo.findDevelopersByIds).mockResolvedValue([
+      { id: 2, name: 'Bob', skills: [backend] },
+    ]);
+
+    await expect(
+      createTask({
+        title: 'Dashboard',
+        subtasks: [
+          { title: 'API', skills: ['Backend'], developerId: 2 },
+          { title: 'Page', skills: ['Frontend'], developerId: 2 },
+        ],
+      })
+    ).rejects.toThrow('subtasks.1: Developer Bob lacks required skill(s): Frontend');
+    expect(taskRepo.insertTask).not.toHaveBeenCalled();
   });
 });

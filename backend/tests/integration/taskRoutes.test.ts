@@ -115,7 +115,10 @@ describe('Task Routes (/api/tasks)', () => {
       .expect(StatusCodes.OK);
     expect(untouched.body.data).toEqual(second.body.data);
     await request(app).patch(url).send({ developerId: 999999 }).expect(StatusCodes.NOT_FOUND);
-    expect((await request(app).get(url)).body.data).toEqual(reopened.body.data);
+    expect((await request(app).get(url)).body.data).toEqual({
+      ...reopened.body.data,
+      subtasks: [],
+    });
   });
 
   it('rolls back a task when inserting its skill associations fails', async () => {
@@ -235,14 +238,18 @@ describe('Task Routes (/api/tasks)', () => {
       .patch(url)
       .send({ status: 'In-Progress' })
       .expect(StatusCodes.OK);
-    expect(updated.body.data).toEqual({ ...created.body.data, status: 'In-Progress' });
+    expect(updated.body.data).not.toHaveProperty('subtasks');
+    expect({ ...updated.body.data, subtasks: [] }).toEqual({
+      ...created.body.data,
+      status: 'In-Progress',
+    });
 
     await request(app)
       .patch(url)
       .send({ status: 'Done', developerId: alice.id })
       .expect(StatusCodes.BAD_REQUEST);
     const saved = await request(app).get(url).expect(StatusCodes.OK);
-    expect(saved.body.data).toEqual(updated.body.data);
+    expect(saved.body.data).toEqual({ ...updated.body.data, subtasks: [] });
   });
 
   it('returns the result of each concurrent status update to its own caller', async () => {
@@ -313,7 +320,7 @@ describe('Task Routes (/api/tasks)', () => {
 
     await request(app)
       .post('/api/tasks')
-      .send({ title: 'Unsupported field', subtasks: [] })
+      .send({ title: 'Unsupported field', parentId: 1 })
       .expect(StatusCodes.BAD_REQUEST);
     await request(app)
       .patch('/api/tasks/1')
