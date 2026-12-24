@@ -3,14 +3,14 @@ import * as skillRepo from '../repositories/skillRepo.js';
 import type { Skill } from '../types/domain.js';
 
 /**
- * @returns All catalog skills, ordered by ID.
+ * @returns All available skills, ordered by ID.
  */
 export function listSkills(): Promise<Skill[]> {
   return skillRepo.findAllSkills();
 }
 
 /**
- * Retrieve a skill from the catalog.
+ * Retrieve a skill by ID.
  *
  * @param id - The skill's ID.
  * @returns The matching skill.
@@ -24,24 +24,54 @@ export async function getSkill(id: number): Promise<Skill> {
   return skill;
 }
 
+function normalizeSkillNames(names: readonly string[]): string[] {
+  const normalized = names.map((name) => name.trim().toLowerCase());
+  return [...new Set(normalized)];
+}
+
 /**
- * Resolve case-insensitive names against the skill catalog.
+ * Fetch the skills requested anywhere in the tree in a single query.
  *
- * @param names - Skill names to normalize and deduplicate. Defaults to an empty list.
- * @returns Matching canonical skills, ordered by ID.
- * @throws {InvalidInputError} If any requested skill name is unknown.
+ * @param names - Skill names across all submitted tasks.
+ * @returns Matching skills keyed by lowercase name.
  */
-export async function resolveSkillsByNames(names: readonly string[] = []): Promise<Skill[]> {
-  const normalized = [...new Set(names.map((name) => name.trim().toLowerCase()))];
+export async function loadSkillsByName(names: readonly string[]): Promise<Map<string, Skill>> {
+  const normalized = normalizeSkillNames(names);
   if (normalized.length === 0) {
-    return [];
+    return new Map();
   }
 
   const skills = await skillRepo.findSkillsByNormalizedNames(normalized);
-  const found = new Set(skills.map((skill) => skill.name.toLowerCase()));
-  const unknown = normalized.filter((name) => !found.has(name));
-  if (unknown.length > 0) {
-    throw new InvalidInputError(`Unknown skill(s): ${unknown.join(', ')}`);
+  return new Map(skills.map((skill) => [skill.name.toLowerCase(), skill]));
+}
+
+/**
+ * Resolve one task's requirements using the skills loaded for this request.
+ *
+ * @param names - Skill names from this task only.
+ * @param skillsByName - Skills loaded for the request.
+ * @param errorPrefix - Input path identifying the task in validation errors.
+ * @returns Deduplicated skills in skill ID order.
+ * @throws {InvalidInputError} If any requested name is unknown.
+ */
+export function resolveSkillsByNames(
+  names: readonly string[],
+  skillsByName: ReadonlyMap<string, Skill>,
+  errorPrefix: string
+): Skill[] {
+  const skills: Skill[] = [];
+  const unknownNames: string[] = [];
+  for (const name of normalizeSkillNames(names)) {
+    const skill = skillsByName.get(name);
+    if (skill) {
+      skills.push(skill);
+    } else {
+      unknownNames.push(name);
+    }
   }
-  return skills;
+
+  if (unknownNames.length > 0) {
+    throw new InvalidInputError(`${errorPrefix}Unknown skill(s): ${unknownNames.join(', ')}`);
+  }
+  return skills.sort((a, b) => a.id - b.id);
 }
