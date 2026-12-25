@@ -12,7 +12,8 @@ interface TaskTableProps {
 
 export function TaskTable({ tasks, developers }: TaskTableProps) {
   const { edits, save } = useUpdateTask();
-  const columns: TableColumnsType<Task> = [
+  type TaskRow = Task & { children?: TaskRow[]; parentStatus?: Task['status'] };
+  const columns: TableColumnsType<TaskRow> = [
     {
       title: 'Task Title',
       dataIndex: 'title',
@@ -51,6 +52,7 @@ export function TaskTable({ tasks, developers }: TaskTableProps) {
       render: (_, task) => (
         <TaskStatusSelect
           task={task}
+          {...(task.parentStatus ? { parentStatus: task.parentStatus } : {})}
           saving={edits[task.id]?.pending ?? false}
           onChange={(status) => void save(task.id, { status })}
         />
@@ -71,14 +73,26 @@ export function TaskTable({ tasks, developers }: TaskTableProps) {
     },
   ];
 
+  function toRow(task: Task, parentStatus?: Task['status']): TaskRow {
+    return {
+      ...task,
+      ...(parentStatus ? { parentStatus } : {}),
+      ...(task.subtasks?.length
+        ? { children: task.subtasks.map((subtask) => toRow(subtask, task.status)) }
+        : {}),
+    };
+  }
+  const rows = tasks.map((task) => toRow(task));
+
   return (
     <Flex role="region" aria-label="Task list" tabIndex={0} style={{ overflowX: 'auto' }}>
-      <Table<Task>
+      <Table<TaskRow>
         aria-label="Tasks"
         rowKey="id"
         columns={columns}
-        dataSource={tasks}
+        dataSource={rows}
         pagination={false}
+        expandable={{ defaultExpandAllRows: true }}
         tableLayout="fixed"
         style={{ minWidth: '40rem', width: '100%' }}
         styles={{ body: { cell: { overflowWrap: 'anywhere' } } }}

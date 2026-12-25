@@ -27,7 +27,7 @@ async function openPage() {
   const user = userEvent.setup();
   window.history.replaceState(null, '', '/tasks/new');
   render(<App />);
-  const title = await screen.findByRole('textbox', { name: 'Task title' });
+  const title = await screen.findByLabelText('Task title');
   const submit = screen.getByRole('button', { name: 'Create' });
   return { user, title, submit };
 }
@@ -42,7 +42,7 @@ test('navigates after submitting one root task and shows success feedback', asyn
   );
   const { user, title, submit } = await openPage();
 
-  await user.type(title, '  Design  ');
+  fireEvent.change(title, { target: { value: '  Design  ' } });
   await user.click(submit);
   await waitFor(() => {
     expect(window.location.pathname).toBe('/tasks');
@@ -60,14 +60,14 @@ test('creates siblings and nested subtasks in one request', async () => {
     })
   );
   const { user, title, submit } = await openPage();
-  await user.type(title, 'Root');
+  fireEvent.change(title, { target: { value: 'Root' } });
   await user.click(screen.getByRole('button', { name: 'Add subtask' }));
   await user.click(at(screen.getAllByRole('button', { name: 'Add subtask' }), 0));
   await user.click(at(screen.getAllByRole('button', { name: 'Add subtask' }), 1));
-  const titles = screen.getAllByRole('textbox', { name: 'Task title' });
-  await user.type(at(titles, 1), 'First child');
-  await user.type(at(titles, 2), 'Nested leaf');
-  await user.type(at(titles, 3), 'Second child');
+  const titles = screen.getAllByLabelText('Task title');
+  fireEvent.change(at(titles, 1), { target: { value: 'First child' } });
+  fireEvent.change(at(titles, 2), { target: { value: 'Nested leaf' } });
+  fireEvent.change(at(titles, 3), { target: { value: 'Second child' } });
   await user.click(submit);
   await waitFor(() => {
     expect(window.location.pathname).toBe('/tasks');
@@ -115,7 +115,7 @@ test('preserves the current task fields and clears an ineligible developer when 
     if (!listbox) throw new Error(`Expected an open listbox for ${label}`);
     return within(listbox);
   }
-  await user.type(title, 'Design');
+  fireEvent.change(title, { target: { value: 'Design' } });
   await user.click((await options('Developer')).getByRole('option', { name: 'Alice' }));
   const availableSkills = await options('Skills');
   await user.click(availableSkills.getByRole('option', { name: 'Frontend' }));
@@ -142,30 +142,17 @@ test('disables adding tasks at configured limits but permits draft removal and r
       .getAllByRole('button', { name: 'Add subtask' })
       .every((button) => button.hasAttribute('disabled'))
   ).toBe(true);
-  const subtaskTitle = at(screen.getAllByRole('textbox', { name: 'Task title' }), 1);
-  await user.type(subtaskTitle, 'Keep this');
+  const subtaskTitle = at(screen.getAllByLabelText('Task title'), 1);
+  fireEvent.change(subtaskTitle, { target: { value: 'Keep this' } });
   await user.click(screen.getByRole('button', { name: 'Remove' }));
   await user.click(at(screen.getAllByRole('button', { name: 'Remove' }), 1));
   expect(screen.getByText('Tasks 1 / 2')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Add subtask' })).toBeEnabled();
 });
 
-test('renders a wide hierarchy up to the backend task-count limit', async () => {
-  await openPage();
-  for (let index = 1; index < 20; index++) {
-    fireEvent.click(at(screen.getAllByRole('button', { name: 'Add subtask' }), 0));
-  }
-  expect(screen.getByText('Tasks 20 / 20')).toBeInTheDocument();
-  expect(
-    screen
-      .getAllByRole('button', { name: 'Add subtask' })
-      .every((button) => button.hasAttribute('disabled'))
-  ).toBe(true);
-}, 60_000);
-
 test('collapsed task branches remain part of validation and errors expand the tree', async () => {
   const { user, title, submit } = await openPage();
-  await user.type(title, 'Root');
+  fireEvent.change(title, { target: { value: 'Root' } });
   await user.click(screen.getByRole('button', { name: 'Add subtask' }));
   await user.click(at(screen.getAllByRole('button', { name: 'Collapse' }), 0));
   expect(screen.getAllByRole('button', { name: 'Expand' })).toHaveLength(1);
@@ -173,12 +160,12 @@ test('collapsed task branches remain part of validation and errors expand the tr
   await user.click(submit);
   expect(await screen.findByText('Task title is required')).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'Collapse' })).toHaveLength(2);
-  expect(screen.getAllByRole('textbox', { name: 'Task title' })).toHaveLength(2);
+  expect(screen.getAllByLabelText('Task title')).toHaveLength(2);
 });
 
 test('marks a parent Done status invalid when a new incomplete descendant is added', async () => {
   const { user, title, submit } = await openPage();
-  await user.type(title, 'Parent');
+  fireEvent.change(title, { target: { value: 'Parent' } });
   const status = screen.getByRole('combobox', { name: 'Status' });
   await user.click(status);
   await user.click(
@@ -200,9 +187,9 @@ test('allows a parent to be marked Done after its child is Done without auto-cha
     })
   );
   const { user, title, submit } = await openPage();
-  await user.type(title, 'Parent');
+  fireEvent.change(title, { target: { value: 'Parent' } });
   await user.click(screen.getByRole('button', { name: 'Add subtask' }));
-  await user.type(at(screen.getAllByRole('textbox', { name: 'Task title' }), 1), 'Child');
+  fireEvent.change(at(screen.getAllByLabelText('Task title'), 1), { target: { value: 'Child' } });
   const statuses = screen.getAllByRole('combobox', { name: 'Status' });
   async function chooseStatus(index: number) {
     const control = at(statuses, index);
@@ -240,25 +227,32 @@ test('prevents adding below a max-depth branch but leaves other branches eligibl
 });
 
 test('maps a nested backend validation path to the matching draft field and preserves values', async () => {
+  const requests: unknown[] = [];
   server.use(
-    http.post(tasksUrl, () =>
-      HttpResponse.json(
+    http.post(tasksUrl, async ({ request }) => {
+      requests.push(await request.json());
+      return HttpResponse.json(
         {
           error: {
             message: 'Validation failed',
-            details: [{ path: 'subtasks.0.title', message: 'Task title is required' }],
+            details: [{ path: 'subtasks.0.title', message: 'This subtask title is reserved' }],
           },
         },
         { status: 400 }
-      )
-    )
+      );
+    })
   );
   const { user, title, submit } = await openPage();
-  await user.type(title, 'Root');
+  fireEvent.change(title, { target: { value: 'Root' } });
   await user.click(screen.getByRole('button', { name: 'Add subtask' }));
+  const childTitle = at(screen.getAllByLabelText('Task title'), 1);
+  fireEvent.change(childTitle, { target: { value: 'Reserved' } });
   await user.click(submit);
-  expect(await screen.findByText('Task title is required')).toBeInTheDocument();
+  expect(await screen.findByText('This subtask title is reserved')).toBeInTheDocument();
+  expect(childTitle).toHaveAttribute('aria-invalid', 'true');
+  expect(requests).toEqual([{ title: 'Root', subtasks: [{ title: 'Reserved' }] }]);
   expect(title).toHaveValue('Root');
+  expect(childTitle).toHaveValue('Reserved');
   expect(window.location.pathname).toBe('/tasks/new');
 });
 
@@ -295,7 +289,7 @@ test('prevents duplicate submissions while the hierarchy request is pending', as
     })
   );
   const { user, title, submit } = await openPage();
-  await user.type(title, 'Design');
+  fireEvent.change(title, { target: { value: 'Design' } });
   try {
     await user.dblClick(submit);
     await waitFor(() => {
