@@ -9,6 +9,10 @@ export function useCreateTask() {
   return useMutation({
     mutationFn: createTask,
     retry: false,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: taskListQuery.queryKey }),
+    onSuccess: async () => {
+      // A list read started before the POST may still be in flight if the user navigated back.
+      await queryClient.cancelQueries({ queryKey: taskListQuery.queryKey });
+      void queryClient.invalidateQueries({ queryKey: taskListQuery.queryKey });
+    },
   });
 }

@@ -16,6 +16,18 @@ interface TaskSelectProps {
   saving: boolean;
 }
 
+function SelectionHint({ reason }: { reason: string }) {
+  return (
+    <Tooltip title={reason}>
+      <InfoCircleOutlined
+        aria-label={reason}
+        tabIndex={0}
+        style={{ color: 'var(--ant-color-text-tertiary)', flex: 'none' }}
+      />
+    </Tooltip>
+  );
+}
+
 export function TaskStatusSelect({
   task,
   saving,
@@ -50,15 +62,7 @@ export function TaskStatusSelect({
         labelRender={({ label }) => <Badge status={statusColors[task.status]} text={label} />}
         onChange={onChange}
       />
-      {reason && (
-        <Tooltip title={reason}>
-          <InfoCircleOutlined
-            aria-label={reason}
-            tabIndex={0}
-            style={{ color: 'var(--ant-color-text-tertiary)', flex: 'none' }}
-          />
-        </Tooltip>
-      )}
+      {reason && <SelectionHint reason={reason} />}
     </Flex>
   );
 }
@@ -80,22 +84,36 @@ export function TaskAssigneeSelect({
     )
     .map(({ id, name }) => ({ value: id, label: name }));
   const assignee = task.assignee;
+  let reason: string | undefined;
+  if (task.skillGenerationStatus === 'failed') {
+    reason = 'Assignment is unavailable because required skills could not be identified.';
+  } else if (
+    task.skillGenerationStatus === 'pending' ||
+    task.skillGenerationStatus === 'processing'
+  ) {
+    reason = 'Assignment is available after skills are identified.';
+  } else if (developers && !assignee && !options.length) {
+    reason = 'No developer has all the required skills.';
+  }
   const savedOption =
     assignee && !options.some(({ value }) => value === assignee.id)
       ? [{ value: assignee.id, label: assignee.name, disabled: true }]
       : [];
 
   return (
-    <Select<number | typeof unassigned>
-      aria-label={`Assignee for ${task.title}`}
-      style={{ width: '100%' }}
-      value={task.developerId ?? unassigned}
-      disabled={saving || developers === undefined}
-      options={[{ value: unassigned, label: 'Unassigned' }, ...savedOption, ...options]}
-      virtual={false}
-      onChange={(value) => {
-        onChange(value === unassigned ? null : value);
-      }}
-    />
+    <Flex gap={6} align="center">
+      <Select<number | typeof unassigned>
+        aria-label={`Assignee for ${task.title}`}
+        style={{ flex: 1, minWidth: 0 }}
+        value={task.developerId ?? unassigned}
+        disabled={saving || developers === undefined || Boolean(reason)}
+        options={[{ value: unassigned, label: 'Unassigned' }, ...savedOption, ...options]}
+        virtual={false}
+        onChange={(value) => {
+          onChange(value === unassigned ? null : value);
+        }}
+      />
+      {reason && <SelectionHint reason={reason} />}
+    </Flex>
   );
 }

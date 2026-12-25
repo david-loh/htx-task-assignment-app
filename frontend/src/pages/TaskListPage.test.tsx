@@ -6,7 +6,7 @@ import { afterEach, expect, test } from 'vitest';
 
 import App from '@/App';
 import { createdTask } from '@/test/fixtures/tasks';
-import { developersUrl, tasksUrl } from '@/test/mocks/handlers/tasks';
+import { developersUrl, skillsUrl, tasksUrl } from '@/test/mocks/handlers/tasks';
 import { server } from '@/test/mocks/server';
 
 const frontend = { id: 1, name: 'Frontend' };
@@ -304,3 +304,138 @@ test('shows a newly created task after returning to an already visited list', as
   expect(window.location.pathname).toBe('/tasks');
   expect(await screen.findByRole('rowheader', { name: createdTask.title })).toBeInTheDocument();
 });
+
+test('refreshes the list if the user navigates back while creation is in flight', async () => {
+  let finish!: () => void;
+  const saving = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let saved = false;
+  server.use(
+    http.get(tasksUrl, () => HttpResponse.json({ data: saved ? [createdTask] : [] })),
+    http.post(tasksUrl, async () => {
+      await saving;
+      saved = true;
+      return HttpResponse.json({ data: createdTask }, { status: 201 });
+    })
+  );
+  const user = openPage(false);
+  await user.click(within(screen.getByRole('main')).getByRole('link', { name: 'Create Task' }));
+  await user.type(await screen.findByLabelText('Task title'), createdTask.title);
+  await user.click(screen.getByRole('button', { name: 'Create' }));
+  await user.click(screen.getByRole('link', { name: 'Tasks' }));
+  expect(await screen.findByText('No tasks yet')).toBeInTheDocument();
+  finish();
+  expect(await screen.findByRole('rowheader', { name: createdTask.title })).toBeInTheDocument();
+});
+
+test('explains when no developer has the generated skill', async () => {
+  const task = {
+    ...createdTask,
+    skillGenerationStatus: 'completed',
+    skills: [{ id: 3, name: 'Translation' }],
+  };
+  server.use(
+    http.get(tasksUrl, () => HttpResponse.json({ data: [task] })),
+    http.get(developersUrl, () => HttpResponse.json({ data: [alice, carol] }))
+  );
+  openPage(false);
+  expect(
+    await screen.findByLabelText('No developer has all the required skills.')
+  ).toBeInTheDocument();
+  expect(screen.getByText('Translation')).toBeInTheDocument();
+  expect(assignee()).toBeDisabled();
+  expect(status()).toBeEnabled();
+});
+
+test('keeps failed tasks unassigned and available for status edits', async () => {
+  server.use(
+    http.get(tasksUrl, () =>
+      HttpResponse.json({ data: [{ ...createdTask, skillGenerationStatus: 'failed' }] })
+    ),
+    http.get(developersUrl, () => HttpResponse.json({ data: [alice] }))
+  );
+  openPage(false);
+  expect(await screen.findByText('Skills could not be identified')).toBeInTheDocument();
+  expect(status()).toBeEnabled();
+  expect(assignee()).toBeDisabled();
+  expect(
+    screen.getByLabelText(
+      'Assignment is unavailable because required skills could not be identified.'
+    )
+  ).toBeInTheDocument();
+});
+
+test('polls for nested generation, updates skills and enables eligible assignments', async () => {
+  const title = 'Build the API';
+  const child = { ...createdTask, id: 3, parentId: 1, title };
+  let finish!: () => void;
+  const pendingEdit = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let completed = false;
+  server.use(
+    http.patch(`${tasksUrl}/3`, async () => {
+      await pendingEdit;
+      return HttpResponse.json({
+        data: { ...child, status: 'In-Progress', skillGenerationStatus: 'pending' },
+      });
+    }),
+    http.get(tasksUrl, () => {
+      const task = completed
+        ? { ...child, skillGenerationStatus: 'completed', skills: [backend] }
+        : { ...child, skillGenerationStatus: 'pending' };
+      return HttpResponse.json({ data: [{ ...createdTask, subtasks: [task] }] });
+    }),
+    http.get(developersUrl, () => HttpResponse.json({ data: [alice, carol] }))
+  );
+  const user = openPage(false);
+  expect(await screen.findByText('Waiting for skills')).toBeInTheDocument();
+  expect(assignee(title)).toBeDisabled();
+  expect(status(title)).toBeEnabled();
+  try {
+    await choose(user, status(title), 'In-Progress');
+    completed = true;
+    expect(await screen.findByText('Backend', {}, { timeout: 4500 })).toBeInTheDocument();
+  } finally {
+    finish();
+  }
+  // The earlier status response must not overwrite skills discovered by polling.
+  await selectCell(status(title)).findByText('In-Progress');
+  expect(screen.getByText('Backend')).toBeInTheDocument();
+  await user.click(assignee(title));
+  const eligible = within(await screen.findByRole('listbox'));
+  expect(eligible.getByRole('option', { name: 'Carol' })).toBeInTheDocument();
+  expect(eligible.queryByRole('option', { name: 'Alice' })).toBeNull();
+}, 7000);
+
+test('keeps the draft and refreshes its skill options when generation finishes', async () => {
+  let completed = false;
+  server.use(
+    http.get(tasksUrl, () =>
+      HttpResponse.json({
+        data: [
+          {
+            ...createdTask,
+            skillGenerationStatus: completed ? 'completed' : 'processing',
+            skills: completed ? [backend] : [],
+          },
+        ],
+      })
+    ),
+    http.get(skillsUrl, () =>
+      HttpResponse.json({ data: completed ? [frontend, backend] : [frontend] })
+    )
+  );
+  const user = openPage(false);
+  expect(await screen.findByText('Identifying skills…')).toBeInTheDocument();
+  expect(assignee()).toBeDisabled();
+  await user.click(within(screen.getByRole('main')).getByRole('link', { name: 'Create Task' }));
+  const draft = await screen.findByLabelText('Task title');
+  await user.type(draft, 'Design');
+  await user.click(screen.getByRole('combobox', { name: 'Skills' }));
+  expect(await screen.findByText('Frontend')).toBeInTheDocument();
+  completed = true;
+  expect(await screen.findByText('Backend', {}, { timeout: 4500 })).toBeInTheDocument();
+  expect(draft).toHaveValue('Design');
+}, 7000);

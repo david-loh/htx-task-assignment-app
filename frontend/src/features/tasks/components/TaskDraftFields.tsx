@@ -40,7 +40,11 @@ export function TaskDraftFields({
           count={{ show: true, max: titleLimit, strategy: (value) => value.trim().length }}
         />
       </Form.Item>
-      <Form.Item label="Skills" name={[...prefix, 'skills']}>
+      <Form.Item
+        label="Skills"
+        name={[...prefix, 'skills']}
+        extra="Leave blank to identify skills automatically after saving."
+      >
         <Select<string[]>
           aria-label="Skills"
           allowClear
@@ -57,13 +61,19 @@ export function TaskDraftFields({
       </Form.Item>
       <Row gutter={16}>
         <Col xs={24} sm={12}>
-          <Form.Item label="Developer" name={[...prefix, 'developerId']}>
+          <Form.Item
+            label="Developer"
+            name={[...prefix, 'developerId']}
+            extra={
+              requiredSkills.length === 0 ? 'Select skills to assign a developer now.' : undefined
+            }
+          >
             <Select<number>
               aria-label="Developer"
               allowClear
               virtual={false}
               loading={loadingDevelopers}
-              disabled={isSubmitting || developers === undefined}
+              disabled={isSubmitting || developers === undefined || requiredSkills.length === 0}
               placeholder="Unassigned"
               notFoundContent="No eligible developers"
               options={eligibleDevelopers.map(({ id, name: developerName }) => ({

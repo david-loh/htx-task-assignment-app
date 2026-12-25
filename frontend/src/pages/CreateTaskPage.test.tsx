@@ -47,7 +47,7 @@ test('navigates after submitting one root task and shows success feedback', asyn
   await waitFor(() => {
     expect(window.location.pathname).toBe('/tasks');
   });
-  expect(await screen.findByText('Task hierarchy created successfully')).toBeInTheDocument();
+  expect(await screen.findByText('Task(s) created successfully')).toBeInTheDocument();
   expect(requests).toEqual([{ title: 'Design' }]);
 });
 
@@ -65,6 +65,12 @@ test('creates siblings and nested subtasks in one request', async () => {
   await user.click(at(screen.getAllByRole('button', { name: 'Add subtask' }), 0));
   await user.click(at(screen.getAllByRole('button', { name: 'Add subtask' }), 1));
   const titles = screen.getAllByLabelText('Task title');
+  expect(
+    screen.getAllByText('Leave blank to identify skills automatically after saving.')
+  ).toHaveLength(4);
+  for (const select of screen.getAllByRole('combobox', { name: 'Developer' })) {
+    expect(select).toBeDisabled();
+  }
   fireEvent.change(at(titles, 1), { target: { value: 'First child' } });
   fireEvent.change(at(titles, 2), { target: { value: 'Nested leaf' } });
   fireEvent.change(at(titles, 3), { target: { value: 'Second child' } });
@@ -116,10 +122,19 @@ test('preserves the current task fields and clears an ineligible developer when 
     return within(listbox);
   }
   fireEvent.change(title, { target: { value: 'Design' } });
+  const developer = screen.getByRole('combobox', { name: 'Developer' });
+  expect(developer).toBeDisabled();
+  await user.click((await options('Skills')).getByRole('option', { name: 'Frontend' }));
+  await user.keyboard('{Escape}');
   await user.click((await options('Developer')).getByRole('option', { name: 'Alice' }));
-  const availableSkills = await options('Skills');
-  await user.click(availableSkills.getByRole('option', { name: 'Frontend' }));
-  await user.click(availableSkills.getByRole('option', { name: 'Backend' }));
+  await user.click((await options('Skills')).getByRole('option', { name: 'Frontend' }));
+  await user.keyboard('{Escape}');
+  expect(developer).toBeDisabled();
+  expect(within(screen.getByRole('main')).getByText('Unassigned')).toBeInTheDocument();
+  await user.click((await options('Skills')).getByRole('option', { name: 'Frontend' }));
+  await user.keyboard('{Escape}');
+  await user.click((await options('Developer')).getByRole('option', { name: 'Alice' }));
+  await user.click((await options('Skills')).getByRole('option', { name: 'Backend' }));
   await user.keyboard('{Escape}');
   expect((await options('Developer')).queryByRole('option', { name: 'Alice' })).toBeNull();
   await user.keyboard('{Escape}');

@@ -1,3 +1,4 @@
+import { WarningOutlined } from '@ant-design/icons';
 import { Alert, Flex, Table, Typography, type TableColumnsType } from 'antd';
 
 import { TaskAssigneeSelect, TaskStatusSelect } from './TaskSelects';
@@ -8,6 +9,27 @@ import type { Task } from '@/types/task';
 interface TaskTableProps {
   tasks: readonly Task[];
   developers: readonly Developer[] | undefined;
+}
+
+function TaskSkills({ task }: { task: Task }) {
+  switch (task.skillGenerationStatus) {
+    case 'pending':
+      return <Typography.Text type="secondary">Waiting for skills</Typography.Text>;
+    case 'processing':
+      return <Typography.Text type="secondary">Identifying skills…</Typography.Text>;
+    case 'failed':
+      return (
+        <Typography.Text type="warning">
+          <WarningOutlined aria-hidden /> Skills could not be identified
+        </Typography.Text>
+      );
+    default:
+      return task.skills.length > 0 ? (
+        <Typography.Text>{task.skills.map(({ name }) => name).join(', ')}</Typography.Text>
+      ) : (
+        <Typography.Text type="secondary">No required skills</Typography.Text>
+      );
+  }
 }
 
 export function TaskTable({ tasks, developers }: TaskTableProps) {
@@ -38,12 +60,7 @@ export function TaskTable({ tasks, developers }: TaskTableProps) {
       title: 'Skills',
       dataIndex: 'skills',
       width: '20%',
-      render: (_, task) =>
-        task.skills.length > 0 ? (
-          <Typography.Text>{task.skills.map(({ name }) => name).join(', ')}</Typography.Text>
-        ) : (
-          <Typography.Text type="secondary">No required skills</Typography.Text>
-        ),
+      render: (_, task) => <TaskSkills task={task} />,
     },
     {
       title: 'Status',

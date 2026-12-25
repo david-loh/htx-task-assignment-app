@@ -1,13 +1,13 @@
 import { Alert, Button } from 'antd';
 
-interface TaskCatalogAlertProps {
-  catalog: 'skills' | 'developers';
+interface TaskOptionsAlertProps {
+  resource: 'skills' | 'developers';
   error: Error | null;
   retrying: boolean;
   onRetry: () => void;
 }
 
-export function TaskCatalogAlert({ catalog, error, retrying, onRetry }: TaskCatalogAlertProps) {
+export function TaskOptionsAlert({ resource, error, retrying, onRetry }: TaskOptionsAlertProps) {
   if (!error) return null;
 
   return (
@@ -17,7 +17,7 @@ export function TaskCatalogAlert({ catalog, error, retrying, onRetry }: TaskCata
       title={error.message}
       action={
         <Button size="small" loading={retrying} onClick={onRetry}>
-          Retry {catalog}
+          Retry {resource}
         </Button>
       }
     />

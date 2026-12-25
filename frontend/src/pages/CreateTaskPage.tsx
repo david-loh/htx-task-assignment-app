@@ -3,18 +3,20 @@ import { Alert, App as AntApp, Button, Flex, Spin, Typography } from 'antd';
 import { useRef } from 'react';
 import { useNavigate } from 'react-router';
 
-import { TaskCatalogAlert } from '@/features/tasks/components/TaskCatalogAlert';
 import { TaskForm } from '@/features/tasks/components/TaskForm';
+import { TaskOptionsAlert } from '@/features/tasks/components/TaskOptionsAlert';
 import {
   developerListQuery,
   skillListQuery,
   taskConstraintsQuery,
 } from '@/features/tasks/taskQueries';
 import { useCreateTask } from '@/features/tasks/useCreateTask';
+import { useTaskList } from '@/features/tasks/useTaskList';
 import type { ApiError } from '@/types/api';
 import type { CreateTaskInput } from '@/types/task';
 
 export function CreateTaskPage() {
+  useTaskList({ onlyPending: true });
   const skills = useQuery(skillListQuery);
   const developers = useQuery(developerListQuery);
   const constraints = useQuery(taskConstraintsQuery);
@@ -23,8 +25,7 @@ export function CreateTaskPage() {
   const saving = useRef(false);
   const { message } = AntApp.useApp();
 
-  const errorDetails =
-    error && 'error' in error ? (error as Error & ApiError).error : undefined;
+  const errorDetails = error && 'error' in error ? (error as Error & ApiError).error : undefined;
   const apiError = errorDetails ? { error: errorDetails } : undefined;
   const hasMappedDetails = Boolean(apiError?.error.details?.length);
 
@@ -34,7 +35,7 @@ export function CreateTaskPage() {
     saving.current = true;
     mutate(input, {
       onSuccess: () => {
-        message.success('Task hierarchy created successfully');
+        message.success('Task(s) created successfully');
         void navigate('/tasks');
       },
       onSettled: () => {
@@ -47,14 +48,14 @@ export function CreateTaskPage() {
     <Flex vertical gap="middle" style={{ maxWidth: '46rem', marginInline: 'auto' }}>
       <Typography.Title style={{ margin: 0 }}>Create Task(s)</Typography.Title>
       {error && !hasMappedDetails && <Alert type="error" showIcon title={error.message} />}
-      <TaskCatalogAlert
-        catalog="skills"
+      <TaskOptionsAlert
+        resource="skills"
         error={skills.error}
         retrying={skills.isFetching}
         onRetry={() => void skills.refetch()}
       />
-      <TaskCatalogAlert
-        catalog="developers"
+      <TaskOptionsAlert
+        resource="developers"
         error={developers.error}
         retrying={developers.isFetching}
         onRetry={() => void developers.refetch()}

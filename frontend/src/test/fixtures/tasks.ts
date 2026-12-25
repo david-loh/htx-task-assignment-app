@@ -8,6 +8,7 @@ export const createdTask: Task = {
   developerId: null,
   assignee: null,
   skills: [],
+  skillGenerationStatus: 'not_required',
   createdAt: '2026-12-24T00:00:00.000Z',
   subtasks: [],
 };
