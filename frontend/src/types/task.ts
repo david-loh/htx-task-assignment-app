@@ -21,6 +21,12 @@ export interface CreateTaskInput {
   skills?: string[];
   developerId?: number | null;
   status?: TaskStatus;
+  subtasks?: CreateTaskInput[];
+}
+
+export interface TaskConstraints {
+  maxDepth: number;
+  maxTasks: number;
 }
 
 export type UpdateTaskInput = { status: TaskStatus } | { developerId: number | null };

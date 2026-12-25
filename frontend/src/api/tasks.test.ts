@@ -1,9 +1,9 @@
 import { http, HttpResponse } from 'msw/http';
 import { expect, test } from 'vitest';
 
-import { createTask } from './tasks';
+import { createTask, getTaskConstraints } from './tasks';
 import { createdTask } from '@/test/fixtures/tasks';
-import { tasksUrl } from '@/test/mocks/handlers/tasks';
+import { taskConstraintsUrl, tasksUrl } from '@/test/mocks/handlers/tasks';
 import { server } from '@/test/mocks/server';
 
 test('posts only the title and returns the created task from the response envelope', async () => {
@@ -32,4 +32,18 @@ test('preserves validation errors from the API client', async () => {
   server.use(http.post(tasksUrl, () => HttpResponse.json({ error }, { status: 400 })));
 
   await expect(createTask({ title: '' })).rejects.toMatchObject({ error });
+});
+
+test('loads effective task hierarchy constraints from the backend', async () => {
+  await expect(getTaskConstraints(new AbortController().signal)).resolves.toEqual({
+    maxDepth: 5,
+    maxTasks: 20,
+  });
+  server.use(
+    http.get(taskConstraintsUrl, () => HttpResponse.json({ data: { maxDepth: 4, maxTasks: 12 } }))
+  );
+  await expect(getTaskConstraints(new AbortController().signal)).resolves.toEqual({
+    maxDepth: 4,
+    maxTasks: 12,
+  });
 });

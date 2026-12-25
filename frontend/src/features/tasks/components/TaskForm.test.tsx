@@ -4,16 +4,22 @@ import { expect, test, vi } from 'vitest';
 
 import { TaskForm } from './TaskForm';
 
+function at<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new Error(`Expected item at index ${String(index)}`);
+  return item;
+}
+
 function setup() {
   const onSubmit = vi.fn();
   const user = userEvent.setup();
-  render(<TaskForm onSubmit={onSubmit} />);
+  render(<TaskForm constraints={{ maxDepth: 5, maxTasks: 20 }} onSubmit={onSubmit} />);
   const title = screen.getByRole('textbox', { name: 'Task title' });
   const submit = screen.getByRole('button', { name: 'Create' });
   return { onSubmit, user, title, submit };
 }
 
-test('counts and submits the trimmed title', async () => {
+test('counts and submits a trimmed root title', async () => {
   const { onSubmit, user, title, submit } = setup();
   await user.type(title, '  Build a form  ');
   expect(screen.getByText('12 / 500')).toBeInTheDocument();
@@ -44,4 +50,19 @@ test('accepts exactly 500 characters', async () => {
   await waitFor(() => {
     expect(onSubmit).toHaveBeenCalledWith({ title: value });
   });
+});
+
+test('collapses the clicked task and its descendant branch', async () => {
+  const { user } = setup();
+  await user.click(screen.getByRole('button', { name: 'Add subtask' }));
+  const titles = screen.getAllByRole('textbox', { name: 'Task title' });
+  await user.type(at(titles, 1), 'Child task');
+  await user.click(at(screen.getAllByRole('button', { name: 'Collapse' }), 0));
+
+  expect(screen.queryAllByRole('textbox', { name: 'Task title' })).toHaveLength(0);
+  expect(screen.getByRole('button', { name: 'Expand' })).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Expand' }));
+  expect(screen.getAllByRole('textbox', { name: 'Task title' })).toHaveLength(2);
+  expect(at(screen.getAllByRole('textbox', { name: 'Task title' }), 1)).toHaveValue('Child task');
 });
