@@ -14,6 +14,7 @@ export interface Task {
   developerId: number | null;
   assignee: { id: number; name: string } | null;
   skills: Skill[];
+  skillGenerationStatus: 'not_required' | 'pending' | 'processing' | 'completed' | 'failed';
   createdAt: string;
   subtasks?: Task[];
 }

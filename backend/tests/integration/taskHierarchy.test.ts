@@ -1,10 +1,10 @@
 import request from 'supertest';
-import { afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { sql } from '../../src/config/db.js';
 import { env } from '../../src/config/env.js';
 import { insertTask } from '../../src/repositories/taskRepo.js';
-import type { TaskTree, TaskStatus } from '../../src/types/domain.js';
+import type { TaskStatus, TaskTree } from '../../src/types/domain.js';
 
 const app = createApp();
 const url = '/api/tasks';
@@ -79,7 +79,8 @@ describe('Task hierarchy creation and reads', () => {
     for (const [invalid, code] of [
       [{ skills: ['Unknown'] }, 400],
       [{ skills: ['Backend'], developerId: alice }, 400],
-      [{ developerId: 999999 }, 404],
+      [{ skills: ['Frontend'], developerId: 999999 }, 404],
+      [{ skills: [], developerId: alice }, 400],
       [{ title: ' ' }, 400],
       [{ parentId: 1 }, 400],
     ] as const) {
@@ -158,7 +159,10 @@ describe('Task hierarchy creation and reads', () => {
     await expect(
       insertTask({
         ...node,
-        subtasks: [node, { ...node, subtasks: [{ ...node, skillIds: [2147483647] }] }],
+        subtasks: [
+          { ...node, skillIds: [] },
+          { ...node, subtasks: [{ ...node, skillIds: [2147483647] }] },
+        ],
       })
     ).rejects.toMatchObject({ code: '23503' });
     expect(await sql`SELECT id FROM tasks`).toHaveLength(0);
@@ -184,8 +188,13 @@ describe('Completion invariant', () => {
     const other = await create({ title: 'Other' });
     const root = await create({
       title: 'Root',
+      skills: ['Frontend'],
       subtasks: [
-        { title: 'Child', subtasks: [{ title: 'Leaf', status: 'In-Progress' }] },
+        {
+          title: 'Child',
+          skills: ['Frontend'],
+          subtasks: [{ title: 'Leaf', status: 'In-Progress' }],
+        },
         { title: 'Sibling', status: 'Done' },
       ],
     });
@@ -212,7 +221,7 @@ describe('Completion invariant', () => {
   });
 
   it('requires top-down reopening but permits assignment and repeated Done under a Done parent', async () => {
-    const done = { title: 'Task', status: 'Done' };
+    const done = { title: 'Task', status: 'Done', skills: ['Frontend'] };
     const root = await create({ ...done, subtasks: [{ ...done, subtasks: [done] }, done] });
     const [child, sibling] = root.subtasks;
     const [leaf] = child.subtasks;

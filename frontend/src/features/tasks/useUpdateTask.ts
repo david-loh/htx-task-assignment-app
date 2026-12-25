@@ -46,7 +46,13 @@ export function useUpdateTask() {
 
 function replaceTask(task: Task, savedTask: Task): Task {
   if (task.id === savedTask.id) {
-    return { ...task, ...savedTask, subtasks: task.subtasks ?? [] };
+    // PATCH only edits status and assignment. A poll may already have newer skills.
+    return {
+      ...task,
+      status: savedTask.status,
+      developerId: savedTask.developerId,
+      assignee: savedTask.assignee,
+    };
   }
   if (!task.subtasks?.length) return task;
   return { ...task, subtasks: task.subtasks.map((child) => replaceTask(child, savedTask)) };

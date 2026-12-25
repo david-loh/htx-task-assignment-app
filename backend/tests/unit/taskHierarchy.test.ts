@@ -59,6 +59,7 @@ describe('hierarchy rules', () => {
       developerId: null,
       assignee: null,
       createdAt: '2026-01-01T00:00:00Z',
+      skillGenerationStatus: 'not_required',
     });
     const rows = [task(4, 2), task(3, 2), task(2, 1), task(5, null)];
     expect(buildTaskTrees(rows)).toEqual([

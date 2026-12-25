@@ -4,10 +4,11 @@ import { Alert, Button, Card, Empty, Flex, Spin, Typography } from 'antd';
 import { useHref, useLinkClickHandler } from 'react-router';
 
 import { TaskTable } from '@/features/tasks/components/TaskTable';
-import { developerListQuery, taskListQuery } from '@/features/tasks/taskQueries';
+import { developerListQuery } from '@/features/tasks/taskQueries';
+import { useTaskList } from '@/features/tasks/useTaskList';
 
 export function TaskListPage() {
-  const tasks = useQuery(taskListQuery);
+  const tasks = useTaskList();
   const developers = useQuery(developerListQuery);
   const createHref = useHref('/tasks/new');
   const openCreate = useLinkClickHandler<HTMLElement>('/tasks/new');

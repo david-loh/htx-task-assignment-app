@@ -1,3 +1,4 @@
+import { skillKey, uniqueSkillNames } from '../domain/skillNames.js';
 import { InvalidInputError, NotFoundError } from '../errors/applicationErrors.js';
 import * as skillRepo from '../repositories/skillRepo.js';
 import type { Skill } from '../types/domain.js';
@@ -24,25 +25,16 @@ export async function getSkill(id: number): Promise<Skill> {
   return skill;
 }
 
-function normalizeSkillNames(names: readonly string[]): string[] {
-  const normalized = names.map((name) => name.trim().toLowerCase());
-  return [...new Set(normalized)];
-}
-
 /**
  * Fetch the skills requested anywhere in the tree in a single query.
  *
  * @param names - Skill names across all submitted tasks.
- * @returns Matching skills keyed by lowercase name.
+ * @returns Matching skills keyed by lowercase name without whitespace.
  */
 export async function loadSkillsByName(names: readonly string[]): Promise<Map<string, Skill>> {
-  const normalized = normalizeSkillNames(names);
-  if (normalized.length === 0) {
-    return new Map();
-  }
-
-  const skills = await skillRepo.findSkillsByNormalizedNames(normalized);
-  return new Map(skills.map((skill) => [skill.name.toLowerCase(), skill]));
+  if (!names.length) return new Map();
+  const skills = await skillRepo.findSkillsByNormalizedNames([...new Set(names.map(skillKey))]);
+  return new Map(skills.map((skill) => [skillKey(skill.name), skill]));
 }
 
 /**
@@ -62,8 +54,8 @@ export function resolveSkillsByNames(
 ): Skill[] {
   const skills: Skill[] = [];
   const unknownNames: string[] = [];
-  for (const name of normalizeSkillNames(names)) {
-    const skill = skillsByName.get(name);
+  for (const [key, name] of uniqueSkillNames(names)) {
+    const skill = skillsByName.get(key);
     if (skill) {
       skills.push(skill);
     } else {

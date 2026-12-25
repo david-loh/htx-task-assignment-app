@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import type { Sql, TransactionSql } from 'postgres';
 import { sql } from '../config/db.js';
-import type { Skill, Task, TaskStatus, TaskTree } from '../types/domain.js';
-import { TaskStatusConflictError } from '../errors/applicationErrors.js';
 import { buildTaskTrees, getTaskStatusConflict } from '../domain/taskHierarchy.js';
+import { TaskStatusConflictError } from '../errors/applicationErrors.js';
+import type { Skill, Task, TaskStatus, TaskTree } from '../types/domain.js';
 import { parseSkills } from './repoUtils.js';
 
 interface TaskRow {
@@ -10,6 +11,7 @@ interface TaskRow {
   id: number;
   title: string;
   status: TaskStatus;
+  skill_generation_status: Task['skillGenerationStatus'];
   developer_id: number | null;
   developer_name: string | null;
   created_at: Date | string;
@@ -22,6 +24,7 @@ function mapTaskRow(row: TaskRow): Task {
     parentId: row.parent_id,
     title: row.title,
     status: row.status,
+    skillGenerationStatus: row.skill_generation_status,
     developerId: row.developer_id,
     assignee:
       row.developer_id !== null && row.developer_name !== null
@@ -42,7 +45,8 @@ function mapTaskRow(row: TaskRow): Task {
  */
 async function selectTasks(db: Sql | TransactionSql, filter = db``): Promise<Task[]> {
   const rows = await db<TaskRow[]>`
-    SELECT t.id, t.parent_id, t.title, t.status, t.developer_id, d.name AS developer_name, t.created_at,
+    SELECT t.id, t.parent_id, t.title, t.status, t.skill_generation_status,
+      t.developer_id, d.name AS developer_name, t.created_at,
       COALESCE(
         JSON_AGG(JSON_BUILD_OBJECT('id', s.id, 'name', s.name) ORDER BY s.id)
           FILTER (WHERE s.id IS NOT NULL),
@@ -123,6 +127,7 @@ export interface InsertTaskParams {
 export async function insertTask(params: InsertTaskParams): Promise<TaskTree> {
   return sql.begin(async (tx) => {
     const skillLinks: { task_id: number; skill_id: number }[] = [];
+    const group = randomUUID();
 
     // Each child needs its parent's generated ID. Sequential inserts also preserve
     // sibling order because every row in this transaction shares a timestamp.
@@ -130,9 +135,11 @@ export async function insertTask(params: InsertTaskParams): Promise<TaskTree> {
       node: InsertTaskParams,
       parentId: number | null
     ): Promise<number> {
+      const pending = node.skillIds.length === 0;
       const [task] = await tx<{ id: number }[]>`
-        INSERT INTO tasks (title, status, developer_id, parent_id)
-        VALUES (${node.title}, ${node.status}, ${node.developerId}, ${parentId})
+        INSERT INTO tasks (title, status, developer_id, parent_id, skill_generation_status, generation_group)
+        VALUES (${node.title}, ${node.status}, ${node.developerId}, ${parentId},
+          ${pending ? 'pending' : 'not_required'}, ${pending ? group : null})
         RETURNING id
       `;
       for (const skillId of node.skillIds) {

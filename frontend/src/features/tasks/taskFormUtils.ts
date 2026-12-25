@@ -6,6 +6,7 @@ export function getEligibleDevelopers(
   developers: readonly Developer[] | undefined,
   requiredSkills: readonly string[]
 ) {
+  if (!requiredSkills.length) return [];
   return (developers ?? []).filter((developer) =>
     requiredSkills.every((required) => developer.skills.some((skill) => skill.name === required))
   );
