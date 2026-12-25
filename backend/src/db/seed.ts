@@ -1,8 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { sql } from '../config/db.js';
 import { logger } from '../config/logger.js';
-import { skillKey } from '../domain/skillNames.js';
-import { findSkillsByNormalizedNames } from '../repositories/skillRepo.js';
+import { findSkillsByNames } from '../repositories/skillRepo.js';
 
 interface DeveloperSeed {
   name: string;
@@ -22,8 +21,7 @@ export async function seedDatabase(): Promise<void> {
   await sql.begin(async (tx) => {
     const seeds = SKILLS_SEED.map((name) => ({ name }));
     await tx`INSERT INTO skills ${tx(seeds, 'name')} ON CONFLICT DO NOTHING`;
-    const skillRows = await findSkillsByNormalizedNames(SKILLS_SEED.map(skillKey), tx);
-    const skillMap = new Map(skillRows.map((row) => [skillKey(row.name), row.id]));
+    const skillMap = await findSkillsByNames(SKILLS_SEED, tx);
 
     for (const dev of DEVELOPERS_SEED) {
       const [devRow] = await tx<{ id: number }[]>`
@@ -38,7 +36,7 @@ export async function seedDatabase(): Promise<void> {
       }
 
       for (const skillName of dev.skills) {
-        const skillId = skillMap.get(skillKey(skillName));
+        const skillId = skillMap.get(skillName)?.id;
         if (!skillId) {
           throw new Error(`Skill "${skillName}" not found in database`);
         }

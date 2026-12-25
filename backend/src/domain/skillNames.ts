@@ -2,9 +2,9 @@ export function normalizeSkillName(name: string): string {
   return name.trim().replace(/\s+/gu, ' ');
 }
 
-/** Match the database's name_key without losing display spacing. */
+/** Fold ASCII aliases for display. PostgreSQL resolves persisted skill names. */
 export function skillKey(name: string): string {
-  return name.replace(/\s+/gu, '').toLowerCase();
+  return name.replace(/\s+/gu, '').replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 }
 
 export function uniqueSkillNames(names: readonly string[]): Map<string, string> {

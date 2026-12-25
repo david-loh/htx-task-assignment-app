@@ -17,10 +17,24 @@ beforeEach(async () => {
 });
 afterAll(async () => {
   await sql`DELETE FROM skills WHERE LOWER(name) IN ('worker testing', 'rollback skill', 'stale worker skill')`;
+  await sql`DELETE FROM skills WHERE name IN ('ΟΣ', 'Ο Σ')`;
   await sql.end();
 });
 
 describe('background skill identification', () => {
+  it('saves generated Unicode skills and reuses them for explicit selection', async () => {
+    const task = await createTask({ title: 'Identify a Unicode skill' });
+    generate.mockResolvedValueOnce(new Map([[task.id, ['ΟΣ', 'Ο Σ']]]));
+
+    await processBatch();
+
+    const generated = await getTask(task.id);
+    expect(generated.skillGenerationStatus).toBe('completed');
+    expect(generated.skills).toHaveLength(1);
+    const reused = await createTask({ title: 'Reuse the skill', skills: ['ΟΣ', 'Ο Σ'] });
+    expect(reused.skills).toEqual(generated.skills);
+  });
+
   it('only sends committed nodes without skills and saves partial results independently', async () => {
     const root = await createTask({
       title: 'Explicit',
