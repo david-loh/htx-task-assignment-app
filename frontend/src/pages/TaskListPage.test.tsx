@@ -97,6 +97,56 @@ test('lists task details and offers only developers with every required skill', 
   expect(eligible.queryByRole('option', { name: 'Alice' })).toBeNull();
 });
 
+test('shows subtasks nested under their parent and prevents reopening one under a Done parent', async () => {
+  const child = {
+    ...createdTask,
+    id: 3,
+    parentId: createdTask.id,
+    title: 'Add the navigation',
+    status: 'Done' as const,
+  };
+  const parent = { ...createdTask, status: 'Done' as const, subtasks: [child] };
+  server.use(
+    http.get(tasksUrl, () => HttpResponse.json({ data: [parent] })),
+    http.patch(`${tasksUrl}/3`, () => HttpResponse.json({ data: child }))
+  );
+  const user = openPage(false);
+  const table = await screen.findByRole('table', { name: 'Tasks' });
+  const childStatus = status(child.title);
+  expect(within(table).getByRole('rowheader', { name: parent.title })).toBeInTheDocument();
+  expect(within(table).getByRole('rowheader', { name: child.title })).toBeInTheDocument();
+  expect(childStatus.closest('tr')).toHaveClass('ant-table-row-level-1');
+
+  await user.click(childStatus);
+  const options = within(await screen.findByRole('listbox'));
+  expect(options.getByRole('option', { name: 'To-do' })).toHaveAttribute('aria-disabled', 'true');
+  expect(options.getByRole('option', { name: 'In-Progress' })).toHaveAttribute(
+    'aria-disabled',
+    'true'
+  );
+  expect(
+    screen.getByLabelText('Reopen the parent task before changing this subtask.')
+  ).toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  expect(selectCell(childStatus).getByText('Done')).toBeInTheDocument();
+});
+
+test('explains and disables Done until every direct subtask is complete', async () => {
+  const child = { ...createdTask, id: 4, parentId: createdTask.id, title: 'Finish the form' };
+  const parent = { ...createdTask, subtasks: [child] };
+  server.use(http.get(tasksUrl, () => HttpResponse.json({ data: [parent] })));
+  const user = openPage(false);
+  const parentStatus = await screen.findByRole('combobox', { name: `Status for ${parent.title}` });
+
+  await user.click(parentStatus);
+  expect(
+    within(await screen.findByRole('listbox')).getByRole('option', { name: 'Done' })
+  ).toHaveAttribute('aria-disabled', 'true');
+  expect(
+    screen.getByLabelText('Complete all subtasks before marking this task Done.')
+  ).toBeInTheDocument();
+});
+
 test('sends one field per edit and displays the saved status, assignment and unassignment', async () => {
   const user = openPage();
   const requests: unknown[] = [];

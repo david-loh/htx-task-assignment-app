@@ -8,12 +8,14 @@ export interface Skill {
 
 export interface Task {
   id: number;
+  parentId: number | null;
   title: string;
   status: TaskStatus;
   developerId: number | null;
   assignee: { id: number; name: string } | null;
   skills: Skill[];
   createdAt: string;
+  subtasks?: Task[];
 }
 
 export interface CreateTaskInput {

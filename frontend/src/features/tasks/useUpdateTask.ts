@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 
 import { updateTask } from '@/api/tasks';
 import { taskListQuery } from '@/features/tasks/taskQueries';
-import type { UpdateTaskInput } from '@/types/task';
+import type { Task, UpdateTaskInput } from '@/types/task';
 
 interface TaskEdit {
   pending: boolean;
@@ -21,7 +21,7 @@ export function useUpdateTask() {
     onSuccess: async (savedTask) => {
       await queryClient.cancelQueries({ queryKey: taskListQuery.queryKey });
       queryClient.setQueryData(taskListQuery.queryKey, (tasks) =>
-        tasks?.map((task) => (task.id === savedTask.id ? savedTask : task))
+        tasks?.map((task) => replaceTask(task, savedTask))
       );
     },
   });
@@ -42,4 +42,12 @@ export function useUpdateTask() {
   }
 
   return { edits, save };
+}
+
+function replaceTask(task: Task, savedTask: Task): Task {
+  if (task.id === savedTask.id) {
+    return { ...task, ...savedTask, subtasks: task.subtasks ?? [] };
+  }
+  if (!task.subtasks?.length) return task;
+  return { ...task, subtasks: task.subtasks.map((child) => replaceTask(child, savedTask)) };
 }
