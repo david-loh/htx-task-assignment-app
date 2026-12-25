@@ -78,12 +78,12 @@ describe('Gemini skill identification', () => {
     });
   });
 
-  it('prefers existing skill matches per title and only proposes new names when none match', async () => {
+  it('reuses equivalent catalog names and retains distinct new skills', async () => {
     request.mockResolvedValue(
       response(
         JSON.stringify({
           results: [
-            { id: 1, skills: ['Front end', 'CSS', 'BACKEND'] },
+            { id: 1, skills: ['Front end', 'Graphic Design', 'BACKEND'] },
             { id: 2, skills: ['Data Engineering', 'Data Analysis'] },
           ],
         })
@@ -91,7 +91,7 @@ describe('Gemini skill identification', () => {
     );
     expect(await generateSkills(tasks, existingSkills)).toEqual(
       new Map([
-        [31, ['Frontend', 'Backend']],
+        [31, ['Frontend', 'Graphic Design', 'Backend']],
         [57, ['Data Engineering', 'Data Analysis']],
       ])
     );

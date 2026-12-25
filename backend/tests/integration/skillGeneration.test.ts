@@ -57,12 +57,16 @@ it('maps a Gemini response through the worker to the API and applies all-skill e
   const read = await request(app).get(url).expect(200);
   expect(read.body.data).toMatchObject({
     skillGenerationStatus: 'completed',
-    skills: [{ name: 'Frontend' }, { name: 'Backend' }],
+    skills: [{ name: 'Frontend' }, { name: 'Backend' }, { name: 'Skill fixture Extra' }],
   });
-  expect(await sql`SELECT id FROM skills WHERE name = 'Skill fixture Extra'`).toHaveLength(0);
   const [alice] = await sql`SELECT id FROM developers WHERE name='Alice'`;
   const [carol] = await sql`SELECT id FROM developers WHERE name='Carol'`;
   await request(app).patch(url).send({ developerId: alice.id }).expect(400);
+  await request(app).patch(url).send({ developerId: carol.id }).expect(400);
+  await sql`
+    INSERT INTO developer_skills (developer_id, skill_id)
+    SELECT ${carol.id}, id FROM skills WHERE name = 'Skill fixture Extra'
+  `;
   await request(app).patch(url).send({ developerId: carol.id }).expect(200);
 });
 

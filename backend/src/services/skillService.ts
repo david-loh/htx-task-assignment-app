@@ -1,4 +1,4 @@
-import { skillKey, uniqueSkillNames } from '../domain/skillNames.js';
+import { uniqueSkillNames } from '../domain/skillNames.js';
 import { InvalidInputError, NotFoundError } from '../errors/applicationErrors.js';
 import * as skillRepo from '../repositories/skillRepo.js';
 import type { Skill } from '../types/domain.js';
@@ -29,12 +29,11 @@ export async function getSkill(id: number): Promise<Skill> {
  * Fetch the skills requested anywhere in the tree in a single query.
  *
  * @param names - Skill names across all submitted tasks.
- * @returns Matching skills keyed by lowercase name without whitespace.
+ * @returns Matching skills keyed by requested name.
  */
 export async function loadSkillsByName(names: readonly string[]): Promise<Map<string, Skill>> {
   if (!names.length) return new Map();
-  const skills = await skillRepo.findSkillsByNormalizedNames([...new Set(names.map(skillKey))]);
-  return new Map(skills.map((skill) => [skillKey(skill.name), skill]));
+  return skillRepo.findSkillsByNames([...new Set(names)]);
 }
 
 /**
@@ -52,12 +51,12 @@ export function resolveSkillsByNames(
   errorPrefix: string,
   path?: string
 ): Skill[] {
-  const skills: Skill[] = [];
+  const skills = new Map<number, Skill>();
   const unknownNames: string[] = [];
-  for (const [key, name] of uniqueSkillNames(names)) {
-    const skill = skillsByName.get(key);
+  for (const name of names) {
+    const skill = skillsByName.get(name);
     if (skill) {
-      skills.push(skill);
+      skills.set(skill.id, skill);
     } else {
       unknownNames.push(name);
     }
@@ -65,9 +64,9 @@ export function resolveSkillsByNames(
 
   if (unknownNames.length > 0) {
     throw new InvalidInputError(
-      `${errorPrefix}Unknown skill(s): ${unknownNames.join(', ')}`,
+      `${errorPrefix}Unknown skill(s): ${[...uniqueSkillNames(unknownNames).values()].join(', ')}`,
       path ? `${path}.skills` : 'skills'
     );
   }
-  return skills.sort((a, b) => a.id - b.id);
+  return [...skills.values()].sort((a, b) => a.id - b.id);
 }

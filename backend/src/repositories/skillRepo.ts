@@ -1,6 +1,5 @@
 import type { Sql, TransactionSql } from 'postgres';
 import { sql } from '../config/db.js';
-import { uniqueSkillNames } from '../domain/skillNames.js';
 import type { Skill } from '../types/domain.js';
 
 /**
@@ -19,24 +18,19 @@ export async function findSkillById(id: number): Promise<Skill | null> {
   return skill ?? null;
 }
 
-/**
- * @param names - Lowercase skill keys without whitespace.
- * @returns Existing matching skills, ordered by ID.
- */
-export async function findSkillsByNormalizedNames(
-  names: string[],
+// Match input names with the same PostgreSQL normalization used by the generated name_key.
+export async function findSkillsByNames(
+  names: readonly string[],
   db: Sql | TransactionSql = sql
-): Promise<Skill[]> {
-  if (names.length === 0) {
-    return [];
-  }
+): Promise<Map<string, Skill>> {
+  if (!names.length) return new Map();
 
-  return db<Skill[]>`
-    SELECT id, name
-    FROM skills
-    WHERE name_key IN ${db(names)}
-    ORDER BY id
+  const rows = await db<(Skill & { requested_name: string })[]>`
+    SELECT skills.id, skills.name, input.name AS requested_name
+    FROM unnest(${[...new Set(names)]}::text[]) AS input(name)
+    JOIN skills ON skills.name_key = LOWER(regexp_replace(input.name, '[[:space:]]+', '', 'g'))
   `;
+  return new Map(rows.map(({ requested_name, id, name }) => [requested_name, { id, name }]));
 }
 
 /** Resolve against all stored skills, including skills omitted from the prompt. */
@@ -44,16 +38,19 @@ export async function resolveOrCreateSkills(
   tx: TransactionSql,
   names: readonly string[]
 ): Promise<Skill[]> {
-  const unique = uniqueSkillNames(names);
-  if (!unique.size) return [];
+  const requested = [...new Set(names)];
+  if (!requested.length) return [];
   // Acquire unique index entries in consistent order across concurrent batches.
-  const keys = [...unique.keys()].sort();
-  const rows = keys.map((key) => ({ name: unique.get(key)! }));
-  await tx`INSERT INTO skills ${tx(rows, 'name')} ON CONFLICT DO NOTHING`;
+  await tx`
+    INSERT INTO skills (name)
+    SELECT name FROM unnest(${requested}::text[]) AS input(name)
+    ORDER BY LOWER(regexp_replace(name, '[[:space:]]+', '', 'g'))
+    ON CONFLICT DO NOTHING
+  `;
   // A new statement sees concurrent inserts that the conflict handler waited for.
-  const skills = await findSkillsByNormalizedNames(keys, tx);
-  if (skills.length !== keys.length) throw new Error('Could not resolve all skills');
-  return skills;
+  const skills = await findSkillsByNames(requested, tx);
+  if (skills.size !== requested.length) throw new Error('Could not resolve all skills');
+  return [...new Map([...skills.values()].map((skill) => [skill.id, skill])).values()];
 }
 
 /** Prioritise seed skills, title matches and recent additions within the prompt budget. */

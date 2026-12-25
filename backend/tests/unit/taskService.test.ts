@@ -10,7 +10,7 @@ vi.mock('../../src/repositories/developerRepo.js', () => ({
   findDeveloperById: vi.fn(),
   findDevelopersByIds: vi.fn(),
 }));
-vi.mock('../../src/repositories/skillRepo.js', () => ({ findSkillsByNormalizedNames: vi.fn() }));
+vi.mock('../../src/repositories/skillRepo.js', () => ({ findSkillsByNames: vi.fn() }));
 vi.mock('../../src/repositories/taskRepo.js', () => ({
   findTaskById: vi.fn(),
   insertTask: vi.fn(),
@@ -48,13 +48,19 @@ describe('task assignment', () => {
       skillIds: [],
     });
     expect(developerRepo.findDevelopersByIds).not.toHaveBeenCalled();
-    expect(skillRepo.findSkillsByNormalizedNames).not.toHaveBeenCalled();
+    expect(skillRepo.findSkillsByNames).not.toHaveBeenCalled();
     expect(developerRepo.findDeveloperById).not.toHaveBeenCalled();
   });
 
   it('persists canonical skill IDs when a developer has every required skill', async () => {
     const assigned = { ...task, subtasks: [], developerId: 2, assignee: { id: 2, name: 'Bob' } };
-    vi.mocked(skillRepo.findSkillsByNormalizedNames).mockResolvedValue([backend]);
+    vi.mocked(skillRepo.findSkillsByNames).mockResolvedValue(
+      new Map([
+        ['Backend', backend],
+        [' backend ', backend],
+        ['BACKEND', backend],
+      ])
+    );
     vi.mocked(developerRepo.findDevelopersByIds).mockResolvedValue([
       {
         id: 2,
@@ -67,7 +73,7 @@ describe('task assignment', () => {
     await expect(
       createTask({ title: task.title, skills: ['Backend', ' backend '], developerId: 2 })
     ).resolves.toEqual(assigned);
-    expect(skillRepo.findSkillsByNormalizedNames).toHaveBeenCalledWith(['backend']);
+    expect(skillRepo.findSkillsByNames).toHaveBeenCalledWith(['Backend', ' backend ']);
     expect(taskRepo.insertTask).toHaveBeenCalledWith({
       title: task.title,
       status: 'To-do',
@@ -78,7 +84,13 @@ describe('task assignment', () => {
   });
 
   it('rejects a mix of known and unknown skills before creating a task', async () => {
-    vi.mocked(skillRepo.findSkillsByNormalizedNames).mockResolvedValue([backend]);
+    vi.mocked(skillRepo.findSkillsByNames).mockResolvedValue(
+      new Map([
+        ['Backend', backend],
+        [' backend ', backend],
+        ['BACKEND', backend],
+      ])
+    );
     const input = { title: task.title, skills: ['Backend', 'Missing Skill', 'missingskill'] };
 
     await expect(createTask(input)).rejects.toThrow('Unknown skill(s): Missing Skill');
@@ -137,19 +149,30 @@ describe('task assignment', () => {
   });
 
   it('loads repeated developers and skills once for the entire tree', async () => {
-    vi.mocked(skillRepo.findSkillsByNormalizedNames).mockResolvedValue([backend]);
+    vi.mocked(skillRepo.findSkillsByNames).mockResolvedValue(
+      new Map([
+        ['Backend', backend],
+        [' backend ', backend],
+        ['BACKEND', backend],
+      ])
+    );
     vi.mocked(developerRepo.findDevelopersByIds).mockResolvedValue([
       { id: 2, name: 'Bob', skills: [backend] },
     ]);
     const child = { title: 'Child', skills: ['BACKEND', 'Backend'], developerId: 2 };
     await createTask({ ...child, subtasks: [child, { ...child, subtasks: [child] }] });
-    expect(skillRepo.findSkillsByNormalizedNames).toHaveBeenCalledExactlyOnceWith(['backend']);
+    expect(skillRepo.findSkillsByNames).toHaveBeenCalledExactlyOnceWith(['BACKEND', 'Backend']);
     expect(developerRepo.findDevelopersByIds).toHaveBeenCalledExactlyOnceWith([2]);
   });
 
   it('checks a nested assignee against the skills of that task even when a sibling needs different skills', async () => {
     const frontend = { id: 1, name: 'Frontend' };
-    vi.mocked(skillRepo.findSkillsByNormalizedNames).mockResolvedValue([frontend, backend]);
+    vi.mocked(skillRepo.findSkillsByNames).mockResolvedValue(
+      new Map([
+        ['Frontend', frontend],
+        ['Backend', backend],
+      ])
+    );
     vi.mocked(developerRepo.findDevelopersByIds).mockResolvedValue([
       { id: 2, name: 'Bob', skills: [backend] },
     ]);

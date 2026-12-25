@@ -50,8 +50,10 @@ function parseResults(text: string, tasks: { id: number }[], existingSkills: str
     if (!result.success) return;
     // Use the list of existing skills sent with this batch so saving one title cannot affect its peers.
     const proposed = uniqueSkillNames(result.data.skills);
-    const known = [...proposed.keys()].flatMap((key) => existingSkillsByKey.get(key) ?? []);
-    skills.set(task.id, known.length ? known : [...proposed.values()]);
+    skills.set(
+      task.id,
+      [...proposed].map(([key, name]) => existingSkillsByKey.get(key) ?? name)
+    );
   });
   return skills;
 }
