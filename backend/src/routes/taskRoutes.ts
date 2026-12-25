@@ -1,10 +1,18 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { StatusCodes } from 'http-status-codes';
+import { env } from '../config/env.js';
+import { MAX_TASKS_PER_REQUEST } from '../config/taskLimits.js';
 import { idParamsSchema } from '../schemas/idSchemas.js';
 import { createTaskBodySchema, updateTaskBodySchema } from '../schemas/taskSchemas.js';
 import * as taskService from '../services/taskService.js';
 
 export const taskRouter = Router();
+
+taskRouter.get('/constraints', (_req: Request, res: Response) => {
+  res.status(StatusCodes.OK).json({
+    data: { maxDepth: env.MAX_TASK_DEPTH, maxTasks: MAX_TASKS_PER_REQUEST },
+  });
+});
 
 taskRouter.get('/', async (_req: Request, res: Response, _next: NextFunction) => {
   const tasks = await taskService.listTasks();

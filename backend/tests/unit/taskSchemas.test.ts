@@ -107,7 +107,7 @@ describe('nested task input', () => {
   });
 
   it('counts every node across branches including the root', () => {
-    const branch = { title: 'Branch', subtasks: Array(48).fill(leaf) };
+    const branch = { title: 'Branch', subtasks: Array(8).fill(leaf) };
     const subtasks = [branch, branch, leaf];
     expect(createTaskBodySchema.safeParse({ title: 'Root', subtasks }).success).toBe(true);
     expect(

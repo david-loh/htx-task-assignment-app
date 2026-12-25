@@ -57,7 +57,8 @@ export async function loadSkillsByName(names: readonly string[]): Promise<Map<st
 export function resolveSkillsByNames(
   names: readonly string[],
   skillsByName: ReadonlyMap<string, Skill>,
-  errorPrefix: string
+  errorPrefix: string,
+  path?: string
 ): Skill[] {
   const skills: Skill[] = [];
   const unknownNames: string[] = [];
@@ -71,7 +72,10 @@ export function resolveSkillsByNames(
   }
 
   if (unknownNames.length > 0) {
-    throw new InvalidInputError(`${errorPrefix}Unknown skill(s): ${unknownNames.join(', ')}`);
+    throw new InvalidInputError(
+      `${errorPrefix}Unknown skill(s): ${unknownNames.join(', ')}`,
+      path ? `${path}.skills` : 'skills'
+    );
   }
   return skills.sort((a, b) => a.id - b.id);
 }

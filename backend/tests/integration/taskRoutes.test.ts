@@ -3,6 +3,7 @@ import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { sql } from '../../src/config/db.js';
+import { env } from '../../src/config/env.js';
 import { insertTask } from '../../src/repositories/taskRepo.js';
 import type { Developer, Task } from '../../src/types/domain.js';
 
@@ -25,6 +26,11 @@ describe('Task Routes (/api/tasks)', () => {
 
   afterAll(async () => {
     await sql.end();
+  });
+
+  it('GET /api/tasks/constraints returns the effective creation limits', async () => {
+    const res = await request(app).get('/api/tasks/constraints').expect(StatusCodes.OK);
+    expect(res.body.data).toEqual({ maxDepth: env.MAX_TASK_DEPTH, maxTasks: 20 });
   });
 
   it('POST /api/tasks creates a task (normalizing & deduplicating skills) and GET /api/tasks lists it', async () => {

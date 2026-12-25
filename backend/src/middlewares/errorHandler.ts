@@ -66,7 +66,12 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
     const statusCode =
       err instanceof NotFoundError ? StatusCodes.NOT_FOUND : StatusCodes.BAD_REQUEST;
     logger.warn({ statusCode, path: req.originalUrl }, err.message);
-    res.status(statusCode).json({ error: { message: err.message } });
+    res.status(statusCode).json({
+      error: {
+        message: err.message,
+        ...(err.path ? { details: [{ path: err.path, message: err.message }] } : {}),
+      },
+    });
     return;
   }
 
