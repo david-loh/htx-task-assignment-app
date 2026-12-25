@@ -28,6 +28,12 @@ If overriding `POSTGRES_*`, use URI-safe values. Changing these variables does n
 
 `docker compose down` preserves data. **`docker compose down -v` deletes the application and test databases.**
 
+### Evaluator smoke check
+
+1. Open the frontend and check API availability at `http://localhost:3000/api/health`.
+2. Create a task requiring Frontend with a subtask requiring Backend. The parent should offer Alice and Carol as assignees. Mark the child Done before marking the parent Done.
+3. With a working Gemini key, create a task titled “Build a responsive homepage” with no skills selected. The Task List should show generation in progress and then display the inferred skills. Without a key, this step ends in a failed generation state.
+
 ## API Reference
 
 Paths are relative to `/api`. Resource responses wrap a single object or an array in `data`. IDs range from 1 to 2,147,483,647. Path parameters (`:id`) accept decimal digits only.
@@ -144,6 +150,18 @@ Express 5 forwards rejected async route handlers to shared error middleware, kee
 
 The [task service](backend/src/services/taskService.ts) resolves skill names on creation and reads stored requirements on reassignment. Both paths use the same [eligibility rule](backend/src/domain/assignmentRules.ts) to compare skill IDs before the write transaction. Eligibility is checked only after requirements are known. The API cannot change those requirements or developer qualifications afterwards. Direct database writes can bypass the rule.
 
+### Dependency rationale
+
+| Libraries                                                | Role in this application                                                                                                            |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Ant Design and Ant Design Icons                          | Supply the editable task table, nested form controls, and consistent feedback.                                                      |
+| TanStack Query, Axios, and React Router                  | Manage server cache and polling, centralise HTTP requests and error handling, and provide shareable SPA routes.                     |
+| Vite and `serve`                                         | Build the frontend and serve the static bundle with fallback for direct visits to SPA routes.                                       |
+| Express, CORS, Helmet, Zod, and http-status-codes        | Route requests, configure browser access and response headers, validate API and model data, and use named HTTP status codes.        |
+| Postgres.js and node-pg-migrate                          | Keep SQL parameterised and transactions explicit, and apply versioned schema changes in development, tests, and Compose.            |
+| Pino and dotenv                                          | Emit structured operational logs and support local configuration from environment files.                                            |
+| Vitest, React Testing Library, jsdom, MSW, and Supertest | Exercise frontend workflows with mocked HTTP and verify the Express API against PostgreSQL without a separately running API server. |
+
 ### Data integrity
 
 ```mermaid
@@ -183,7 +201,7 @@ Developers and tasks reference the same skill records through separate junction 
 
 Part 5 requires the backend to identify skills from each new task or subtask title when the user leaves skills blank. The following choices cover details the brief leaves open.
 
-**Prefer existing skills.** We interpret “generate” as allowing new skills. The [prompt](backend/src/prompts/skillGeneration.ts) asks Gemini to classify each title independently and reuse applicable names. If Gemini mixes known and new names for one title, the backend keeps only matches from the existing skills sent in that request. For example, with just the seed skills, `["Backend", "SQL"]` becomes `["Backend"]`. If none match, the backend saves the proposed skills for reuse. Generation never grants qualifications. If no developer has every required skill, the Task List disables assignment and explains why.
+**Reuse equivalent skills.** The [prompt](backend/src/prompts/skillGeneration.ts) asks Gemini to classify each title independently and reuse a catalog name wherever it covers the same skill. Distinct new skills are retained alongside known ones. For example, a task requiring Frontend and Graphic Design keeps both requirements even if only Frontend is in the catalog. Generation does not grant qualifications. The Task List disables assignment when no developer has every required skill.
 
 **Save first and assign later.** The same PostgreSQL transaction saves the tree and marks each node with omitted or empty skills as pending. POST returns 201 after commit, without waiting for Gemini. Explicit skills bypass generation for that node. The UI and API block assignment while requirements are unknown because a later result could disqualify the assignee. Clearing the last skill also clears the draft assignee. Status changes remain available under the usual hierarchy rules.
 
@@ -242,16 +260,18 @@ Vitest and React Testing Library mount the shell in jsdom. MSW intercepts networ
 
 ### Local API
 
+If you change the local API port, set `VITE_API_BASE_URL` in the root `.env` to match it.
+
 Local processes use `DATABASE_URL`. Match it to the Compose `POSTGRES_*` settings in `.env`. If the containerised API occupies the same port, stop it with `docker compose stop backend`.
 
-For local migration commands, pass `--envPath ../.env` from `backend/` as shown below. An exported `DATABASE_URL` takes precedence. Check the target before a rollback and use `--dry-run` to preview the selected migration.
+The migration scripts load the root `.env`. An exported `DATABASE_URL` takes precedence. Check the target before a rollback and use `--dry-run` to preview the selected migration.
 
 ```sh
 cp -n .env.example .env
 docker compose up -d --wait db
 cd backend
 npm ci
-npm run migrate:up -- --envPath ../.env
+npm run migrate:up
 npm run seed
 npm run dev
 ```
@@ -287,6 +307,7 @@ For a live check, start with the two seed skills and create a hierarchy with the
 
 ## Limitations
 
+- A task with a newly inferred skill can remain unassignable even after successful generation if no seeded developer has that skill. The application has no workflow for editing task requirements or developer qualifications.
 - Schema checks cannot guarantee semantic accuracy or prevent every prompt injection. The prompt includes a limited list of existing skills, so Gemini can miss related skills and suggest similar names.
 - There is no manual retry or retrospective generation. Failed tasks may remain without skills. A future retry action could requeue failed tasks while retaining assignment safeguards. Developer skill management remains separate.
 - The API has no authentication. Compose sets `CORS_ORIGIN` to the frontend origin by default. A local API process reflects the requesting origin when `CORS_ORIGIN` is unset. The default credentials and published ports are intended for local use.
