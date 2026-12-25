@@ -23,8 +23,9 @@ export function CreateTaskPage() {
   const saving = useRef(false);
   const { message } = AntApp.useApp();
 
-  const apiError =
-    error && 'error' in error ? (error as Error & { error: ApiError }).error : undefined;
+  const errorDetails =
+    error && 'error' in error ? (error as Error & ApiError).error : undefined;
+  const apiError = errorDetails ? { error: errorDetails } : undefined;
   const hasMappedDetails = Boolean(apiError?.error.details?.length);
 
   function handleSubmit(input: CreateTaskInput) {
