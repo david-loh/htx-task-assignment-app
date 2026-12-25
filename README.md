@@ -1,6 +1,6 @@
 # Task Assignment Application
 
-The REST API tracks tasks and assigns them to developers based on required skills. It uses TypeScript, Node.js, Express 5 and PostgreSQL 16. The React frontend currently renders a placeholder heading.
+The REST API tracks tasks and assigns them to developers based on required skills. It uses TypeScript, Node.js, Express 5 and PostgreSQL 16. The React frontend uses Ant Design and TanStack Query for task creation and list workflows.
 
 ## Getting Started
 
@@ -28,31 +28,34 @@ If overriding `POSTGRES_*`, use URI-safe values. Changing these variables does n
 
 Paths are relative to `/api`. Resource responses wrap a single object or an array in `data`. IDs range from 1 to 2,147,483,647. Path parameters (`:id`) accept decimal digits only.
 
-| Method | Path              | Success | Response                                     |
-| ------ | ----------------- | ------- | -------------------------------------------- |
-| GET    | `/health`         | 200     | `{"status":"ok"}` for HTTP availability only |
-| GET    | `/tasks`          | 200     | Root tasks with nested descendants           |
-| GET    | `/tasks/:id`      | 200     | Requested task and all its descendants       |
-| POST   | `/tasks`          | 201     | Created task tree                            |
-| PATCH  | `/tasks/:id`      | 200     | Updated task only, without `subtasks`        |
-| GET    | `/developers`     | 200     | Developers ordered by ID                     |
-| GET    | `/developers/:id` | 200     | Developer                                    |
-| GET    | `/skills`         | 200     | Skills ordered by ID                         |
-| GET    | `/skills/:id`     | 200     | Skill                                        |
+| Method | Path                 | Success | Response                                              |
+| ------ | -------------------- | ------- | ----------------------------------------------------- |
+| GET    | `/health`            | 200     | `{"status":"ok"}` for HTTP availability only          |
+| GET    | `/tasks`             | 200     | Root tasks with nested descendants                    |
+| GET    | `/tasks/constraints` | 200     | Effective hierarchy depth and per-request task limits |
+| GET    | `/tasks/:id`         | 200     | Requested task and all its descendants                |
+| POST   | `/tasks`             | 201     | Created task tree                                     |
+| PATCH  | `/tasks/:id`         | 200     | Updated task only, without `subtasks`                 |
+| GET    | `/developers`        | 200     | Developers ordered by ID                              |
+| GET    | `/developers/:id`    | 200     | Developer                                             |
+| GET    | `/skills`            | 200     | Skills ordered by ID                                  |
+| GET    | `/skills/:id`        | 200     | Skill                                                 |
 
 ### Task requests
 
 `POST /tasks` and `PATCH /tasks/:id` accept `application/json`. Unknown fields and null characters in titles or skill names are invalid.
 
-| Field         | Type              | POST                | PATCH    | Constraints                                                                                  |
-| ------------- | ----------------- | ------------------- | -------- | -------------------------------------------------------------------------------------------- |
-| `title`       | string            | Required            | —        | 1–500 characters after trimming                                                              |
-| `skills`      | string[]          | Defaults to `[]`    | —        | Existing names, each  1–100 characters after trimming. Matching ignores case and duplicates. |
-| `developerId` | integer or `null` | Defaults to `null`  | Optional | Existing developer ID or `null` for no assignee                                              |
-| `status`      | string            | Defaults to `To-do` | Optional | `To-do`, `In-Progress` or `Done`                                                             |
-| `subtasks`    | task[]            | Defaults to `[]`    | —        | Nested creation objects with the same fields and independent defaults                         |
+| Field         | Type              | POST                | PATCH    | Constraints                                                                                 |
+| ------------- | ----------------- | ------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `title`       | string            | Required            | —        | 1–500 characters after trimming                                                             |
+| `skills`      | string[]          | Defaults to `[]`    | —        | Existing names, each 1–100 characters after trimming. Matching ignores case and duplicates. |
+| `developerId` | integer or `null` | Defaults to `null`  | Optional | Existing developer ID or `null` for no assignee                                             |
+| `status`      | string            | Defaults to `To-do` | Optional | `To-do`, `In-Progress` or `Done`                                                            |
+| `subtasks`    | task[]            | Defaults to `[]`    | —        | Nested creation objects with the same fields and independent defaults                       |
 
 Submit one new root and its nested `subtasks` in a single POST. Nesting defines the relationships. The server generates all IDs and rejects client-supplied `id` and `parentId`. Omit `subtasks` or use `[]` for a leaf.
+
+`GET /tasks/constraints` returns `{ "data": { "maxDepth": 5, "maxTasks": 20 } }` by default. Depth counts the root as level 1. The task count includes the root and all descendants in one POST. The task count is an application-level creation limit and is separate from Express's JSON request-size limit.
 
 Each task has its own skills, assignee and status. Nothing is inherited or combined across levels. An assignee must have **all skills required by that task**. With no requirements, any existing developer qualifies. Omitted or empty skills currently mean no requirements. LLM skill identification is deferred.
 
@@ -111,7 +114,7 @@ PATCH requires `developerId`, `status` or both. Omitted fields retain their valu
 
 ### Errors
 
-Errors include `error.message`. When a developer lacks required skills, the message lists them. Schema validation failures also include `error.details` with a path and message per issue.
+Errors include `error.message`. When a developer lacks required skills, the message lists them. Schema validation failures also include `error.details` with a path and message per issue. Service validation errors include a task and field path when the failing node is known.
 
 ```json
 {
@@ -152,14 +155,20 @@ Developers and tasks reference the same skill records through separate junction 
 
 ### Part 4 — Task hierarchy
 
-**Assessment requirements.** Subtasks have the same properties as tasks (4.1). Completion requires all descendants to be Done (4.2). The backend supports the single Save action in the nested creation form (4.3). The React form is deferred.
+**Assessment requirements.** Subtasks have the same properties as tasks (4.1). Completion requires all descendants to be Done (4.2). The frontend supports drafting and saving a complete hierarchy in one request (4.3). Persisted hierarchy presentation in the Task List is deferred to a later change.
 
 **Backend assumptions and design decisions**
 
 - **Validation.** To avoid a database lookup per task, the service fetches all requested skills in one query and all referenced developers in another. It skips either query when unnecessary. Each assignee is checked against that task's own requirements.
 - **Atomic creation.** After validation, one transaction inserts parents before children so each child can reference its parent's generated ID. Skill links are inserted together. A failed write rolls back the entire tree.
 - **Hierarchy and deletion.** An indexed nullable `tasks.parent_id` keeps existing tasks as roots. A foreign key, self-reference check and trigger enforce parent-first inserts and immutable links, preventing cycles. Database deletion cascades through the selected subtree and its skill links. Shared developers, skills and surviving task statuses are unchanged.
-- **Limits.** The wireframe's three levels are illustrative. The configured depth (default 5, range 3–10), 100 tasks per POST including the root, and Express's 100 KB JSON limit bound creation work. Reads always return the complete branch.
+- **Limits.** The wireframe's three levels are illustrative. The configured depth (default 5, range 3–10) and 20 tasks per POST including the root bound creation work. The count was reduced from 100 in preparation for Part 5, where skill classification may call an external LLM once per task. This is an engineering assumption, not a measured capacity guarantee. Express's JSON request-size protection remains a separate transport limit. Reads always return the complete branch.
+- **Frontend draft identity and presentation.** The creation page keeps draft nodes in an in-memory tree with stable internal keys and stores fields in one Ant Design form. A `useTaskDraft` hook owns tree changes, count and collapse state; keys do not depend on titles or sibling positions and are never sent as task identifiers. The UI does not add visible hierarchical numbering or permanent user-facing task IDs. Nested cards use progressive indentation. Collapse hides the clicked task's fields and full descendant branch while leaving its card header visible; the hidden subtree remains mounted for validation. The frontend reads limits from `GET /tasks/constraints` and blocks creation if that information is unavailable.
+- **Draft removal.** Removing a non-empty subtask confirms that the complete descendant subtree will be discarded. Empty subtasks can be removed directly. Descendants are not promoted, and no persisted deletion API is involved.
+- **Creation validation and errors.** Every task is validated before the single POST. Developer eligibility is task-specific. Done status requires all descendants to be Done; parent status is never changed automatically. Backend task paths are returned in `error.details` so nested failures can be associated with the matching draft node. A failed request keeps the draft available for correction and retry.
+- **Part 5 compatibility.** Skills remain optional and independent for each task. The single hierarchy request and limits bound future classification to at most 20 task titles, each at most 500 characters. LLM integration and background processing are not included here.
+- **Scope and limitations.** This change supports creation of new hierarchies only. Appending subtasks to persisted tasks, persisted task deletion, reparenting, and Task List hierarchy presentation are deferred. Since persisted tasks cannot be extended through this workflow, the per-creation count also bounds the size of hierarchies constructible through the current UI.
+- **Verification.** Frontend tests cover creation through 20 draft nodes and the backend integration suite covers 20 tasks with 500-character titles. These tests verify supported cases; no separate browser responsiveness benchmark or capacity guarantee has been established.
 - **Reads.** The unpaginated list uses one joined query and assembles trees in linear time. PostgreSQL's recursive CTEs retrieve a single branch in one query. The existing SQL client supports both queries without a separate tree library.
 - **Completion.** The API maintains the rule continuously. A task can start Done only if every descendant starts Done. Reopening requires an open parent. Checking each direct relationship at creation and on changes covers all levels. Repeating a status is allowed, and assignment changes remain independent.
 - **Concurrency.** A status PATCH locks the immediate parent, if any, then the target. Reopening checks the locked parent. Completion uses a fresh Read Committed query after locking to see any child changes committed while waiting. This serializes competing updates on adjacent tasks. Direct SQL writes can bypass the application rule.

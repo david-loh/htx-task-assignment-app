@@ -129,14 +129,22 @@ describe('Task hierarchy creation and reads', () => {
     expect(saved).toMatchObject({ id: extra.id, status: 'Done', assignee: { name: 'Alice' } });
   });
 
-  it('persists 100 nodes but rejects 101', async () => {
-    const subtasks = Array(99).fill({ title: 'Task' });
-    expect((await create({ title: 'Root', subtasks })).subtasks).toHaveLength(99);
+  it('persists 20 nodes but rejects 21', async () => {
+    const subtasks = Array(19).fill({ title: 'Task' });
+    expect((await create({ title: 'Root', subtasks })).subtasks).toHaveLength(19);
     await request(app)
       .post(url)
       .send({ title: 'Root', subtasks: [...subtasks, { title: 'Excess' }] })
       .expect(400);
-    expect(await sql`SELECT id FROM tasks`).toHaveLength(100);
+    expect(await sql`SELECT id FROM tasks`).toHaveLength(20);
+  });
+
+  it('accepts twenty tasks with maximum-length titles in one request', async () => {
+    const title = 'x'.repeat(500);
+    const root = await create({ title, subtasks: Array(19).fill({ title }) });
+    expect(root.title).toHaveLength(500);
+    expect(root.subtasks).toHaveLength(19);
+    expect(root.subtasks.every((child) => child.title.length === 500)).toBe(true);
   });
 
   it('rolls back the entire tree when the last association violates a foreign key', async () => {

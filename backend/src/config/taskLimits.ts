@@ -6,4 +6,4 @@ export const maxTaskDepthSchema = z
   .transform(Number)
   .pipe(z.number().int().min(3).max(10))
   .default(5);
-export const MAX_TASKS_PER_REQUEST = 100;
+export const MAX_TASKS_PER_REQUEST = 20;

@@ -2,7 +2,13 @@ import { queryOptions } from '@tanstack/react-query';
 
 import { listDevelopers } from '@/api/developers';
 import { listSkills } from '@/api/skills';
-import { listTasks } from '@/api/tasks';
+import { getTaskConstraints, listTasks } from '@/api/tasks';
+
+export const taskConstraintsQuery = queryOptions({
+  queryKey: ['task-constraints'],
+  queryFn: ({ signal }) => getTaskConstraints(signal),
+  retry: false,
+});
 
 export const taskListQuery = queryOptions({
   queryKey: ['tasks'],

@@ -27,7 +27,7 @@ test('switches pages and highlights only the current link while keeping the head
 
   const header = screen.getByRole('banner');
   const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
-  expect(screen.getByRole('heading', { name: 'Create Task' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Create Task(s)' })).toBeInTheDocument();
   expect(nav.getByRole('link', { current: 'page' })).toHaveTextContent('Create Task');
 
   await user.click(nav.getByRole('link', { name: 'Tasks' }));
@@ -37,7 +37,7 @@ test('switches pages and highlights only the current link while keeping the head
 
   await user.click(nav.getByRole('link', { name: 'Create Task' }));
   expect(window.location.pathname).toBe('/tasks/new');
-  expect(screen.getByRole('heading', { name: 'Create Task' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Create Task(s)' })).toBeInTheDocument();
   expect(nav.getByRole('link', { current: 'page' })).toHaveTextContent('Create Task');
   expect(screen.getByRole('banner')).toBe(header);
 });

@@ -17,13 +17,15 @@ import { loadSkillsByName, resolveSkillsByNames } from './skillService.js';
 function assertDeveloperEligible(
   developer: Developer,
   requiredSkills: readonly Skill[],
-  errorPrefix = ''
+  errorPrefix = '',
+  path?: string
 ): void {
   const missing = getMissingSkills(developer, requiredSkills);
   if (missing.length > 0) {
     const names = missing.map((skill) => skill.name).join(', ');
     throw new InvalidInputError(
-      `${errorPrefix}Developer ${developer.name} lacks required skill(s): ${names}`
+      `${errorPrefix}Developer ${developer.name} lacks required skill(s): ${names}`,
+      path ? `${path}.developerId` : 'developerId'
     );
   }
 }
@@ -101,14 +103,17 @@ function prepareTaskForInsert(
   path = ''
 ): taskRepo.InsertTaskParams {
   const errorPrefix = path ? `${path}: ` : '';
-  const skills = resolveSkillsByNames(task.skills ?? [], lookups.skillsByName, errorPrefix);
+  const skills = resolveSkillsByNames(task.skills ?? [], lookups.skillsByName, errorPrefix, path);
   const developerId = task.developerId ?? null;
   if (developerId !== null) {
     const developer = lookups.developersById.get(developerId);
     if (!developer) {
-      throw new NotFoundError(`${errorPrefix}Developer with id ${developerId} not found`);
+      throw new NotFoundError(
+        `${errorPrefix}Developer with id ${developerId} not found`,
+        path ? `${path}.developerId` : 'developerId'
+      );
     }
-    assertDeveloperEligible(developer, skills, errorPrefix);
+    assertDeveloperEligible(developer, skills, errorPrefix, path);
   }
 
   const status = task.status ?? 'To-do';
@@ -116,7 +121,10 @@ function prepareTaskForInsert(
   // An omitted child status defaults to To-do, even when its parent is Done.
   const hasIncompleteChildren = children.some((child) => child.status !== 'Done');
   if (getTaskStatusConflict({ requestedStatus: status, hasIncompleteChildren })) {
-    throw new InvalidInputError(`${errorPrefix}All subtasks must be Done before completing a task`);
+    throw new InvalidInputError(
+      `${errorPrefix}All subtasks must be Done before completing a task`,
+      path ? `${path}.status` : 'status'
+    );
   }
 
   const childPath = path ? `${path}.subtasks` : 'subtasks';
