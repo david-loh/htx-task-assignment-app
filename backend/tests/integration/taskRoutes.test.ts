@@ -84,10 +84,11 @@ describe('Task Routes (/api/tasks)', () => {
         .get(`/api/developers/${developer.id}`)
         .expect(StatusCodes.OK);
       expect(details.body.data.skills).toEqual([]);
+      const [legacy] = await sql`INSERT INTO tasks (title) VALUES ('Legacy task') RETURNING id`;
       const task = await request(app)
-        .post('/api/tasks')
-        .send({ title: 'General task', skills: [], developerId: developer.id })
-        .expect(StatusCodes.CREATED);
+        .patch(`/api/tasks/${legacy.id}`)
+        .send({ developerId: developer.id })
+        .expect(StatusCodes.OK);
       expect(task.body.data).toMatchObject({ developerId: developer.id, skills: [] });
       await request(app)
         .post('/api/tasks')

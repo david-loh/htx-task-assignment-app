@@ -24,6 +24,7 @@ const task: Task = {
   title: 'Save profile',
   status: 'To-do',
   skills: [backend],
+  skillGenerationStatus: 'not_required',
   developerId: null,
   assignee: null,
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -78,18 +79,36 @@ describe('task assignment', () => {
 
   it('rejects a mix of known and unknown skills before creating a task', async () => {
     vi.mocked(skillRepo.findSkillsByNormalizedNames).mockResolvedValue([backend]);
-    const input = { title: task.title, skills: ['Backend', 'Missing', 'missing'] };
+    const input = { title: task.title, skills: ['Backend', 'Missing Skill', 'missingskill'] };
 
-    await expect(createTask(input)).rejects.toThrow('Unknown skill(s): missing');
+    await expect(createTask(input)).rejects.toThrow('Unknown skill(s): Missing Skill');
     expect(taskRepo.insertTask).not.toHaveBeenCalled();
   });
 
-  it('requires the assigned developer to exist even when no skills are required', async () => {
-    vi.mocked(developerRepo.findDevelopersByIds).mockResolvedValue([]);
+  it('rejects assignment without specified skills even for an existing developer', async () => {
+    vi.mocked(developerRepo.findDevelopersByIds).mockResolvedValue([
+      { id: 2, name: 'Bob', skills: [backend] },
+    ]);
 
-    await expect(createTask({ title: task.title, developerId: 99 })).rejects.toThrow(NotFoundError);
+    await expect(createTask({ title: task.title, developerId: 2 })).rejects.toThrow(
+      InvalidInputError
+    );
     expect(taskRepo.insertTask).not.toHaveBeenCalled();
   });
+
+  it.each(['pending', 'processing', 'failed'] as const)(
+    'blocks assignment while generation is %s',
+    async (skillGenerationStatus) => {
+      vi.mocked(taskRepo.findTaskById).mockResolvedValue({
+        ...task,
+        skills: [],
+        skillGenerationStatus,
+      });
+      await expect(updateTask(task.id, { developerId: 2 })).rejects.toThrow(InvalidInputError);
+      expect(developerRepo.findDeveloperById).not.toHaveBeenCalled();
+      expect(taskRepo.updateTaskById).not.toHaveBeenCalled();
+    }
+  );
 
   it('checks persisted requirements before changing the assignee or status', async () => {
     vi.mocked(taskRepo.findTaskById).mockResolvedValue(task);

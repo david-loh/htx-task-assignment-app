@@ -106,6 +106,12 @@ function prepareTaskForInsert(
   const skills = resolveSkillsByNames(task.skills ?? [], lookups.skillsByName, errorPrefix, path);
   const developerId = task.developerId ?? null;
   if (developerId !== null) {
+    if (skills.length === 0) {
+      throw new InvalidInputError(
+        `${errorPrefix}Select skills before assigning a developer`,
+        path ? `${path}.developerId` : 'developerId'
+      );
+    }
     const developer = lookups.developersById.get(developerId);
     if (!developer) {
       throw new NotFoundError(
@@ -155,8 +161,8 @@ export async function createTask(input: CreateTaskInput): Promise<TaskTree> {
 }
 
 /**
- * Apply assignment and status changes together. Required skills and developer skills
- * are read-only in the core API, so eligibility remains valid during the write.
+ * Only terminal, successful states permit assignment. Their requirements are immutable,
+ * so the skills and state read together remain valid during the write.
  *
  * @param id - The task's ID.
  * @param input - Validated changes. Omitted fields are preserved, and a null developer ID unassigns the task.
@@ -170,6 +176,12 @@ export async function updateTask(id: number, input: UpdateTaskInput): Promise<Ta
     const existing = await taskRepo.findTaskById(id);
     if (!existing) {
       throw new NotFoundError(`Task with id ${id} not found`);
+    }
+    if (
+      existing.skillGenerationStatus !== 'not_required' &&
+      existing.skillGenerationStatus !== 'completed'
+    ) {
+      throw new InvalidInputError('Required skills have not been identified', 'developerId');
     }
     assertDeveloperEligible(await getDeveloper(input.developerId), existing.skills);
   }

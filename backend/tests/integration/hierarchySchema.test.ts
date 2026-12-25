@@ -33,6 +33,19 @@ describe('Task parent constraints', () => {
       expect(
         await tx`SELECT 1 FROM pg_indexes WHERE schemaname=current_schema() AND tablename='tasks' AND indexdef LIKE '%(parent_id)%'`
       ).toHaveLength(1);
+      // Before Part 5, spacing variants could have separate IDs and links.
+      await tx`INSERT INTO skills(name) VALUES (' Back end ')`;
+      await tx`INSERT INTO task_skills VALUES (1,2)`;
+      await tx`INSERT INTO developer_skills VALUES (1,2)`;
+      const [generationUp, generationDown] = migration('003_skill_generation');
+      await tx.unsafe(generationUp);
+      expect(await tx`SELECT id, name_key FROM skills`).toEqual([{ id: 1, name_key: 'backend' }]);
+      expect(await tx`SELECT developer_id, skill_generation_status FROM tasks`).toEqual([
+        { developer_id: 1, skill_generation_status: 'not_required' },
+      ]);
+      expect(await tx`SELECT skill_id FROM task_skills`).toEqual([{ skill_id: 1 }]);
+      expect(await tx`SELECT skill_id FROM developer_skills`).toEqual([{ skill_id: 1 }]);
+      await tx.unsafe(generationDown);
       await tx.unsafe(down);
       expect(await tx`SELECT * FROM tasks`).toHaveLength(1);
       await tx`DROP SCHEMA migration_test CASCADE`;
