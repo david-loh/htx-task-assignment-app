@@ -94,7 +94,10 @@ export function useTaskDraft(
   function expandErrors(keys: ReadonlySet<string>) {
     const affected = new Set(keys);
     function addAncestors(task: DraftTask): boolean {
-      const hasAffectedDescendant = task.subtasks.some(addAncestors);
+      let hasAffectedDescendant = false;
+      for (const child of task.subtasks) {
+        if (addAncestors(child)) hasAffectedDescendant = true;
+      }
       if (hasAffectedDescendant) affected.add(task.key);
       return keys.has(task.key) || hasAffectedDescendant;
     }
