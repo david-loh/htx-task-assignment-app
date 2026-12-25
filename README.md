@@ -6,6 +6,10 @@ The REST API tracks tasks and assigns them to developers based on required skill
 
 Docker with the Compose plugin is the only prerequisite. For custom settings, copy [`.env.example`](.env.example) to `.env` and edit it before starting the application from the repository root.
 
+For automatic skill identification, set `GEMINI_API_KEY` and `GEMINI_MODEL=gemini-3.5-flash-lite` in the root `.env`. This [model](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) supports structured JSON output. Set `GEMINI_REQUESTS_PER_MINUTE` to a positive integer within your [project quota](https://ai.google.dev/gemini-api/docs/rate-limits). The default is 5. Keep the key local and backend-only.
+
+The app runs without these credentials. Tasks saved without skills will then enter `failed` and remain unassignable. Configuring Gemini later does not requeue failed tasks. Use non-sensitive titles and skill names because the backend sends these to Gemini.
+
 ```sh
 docker compose up --build
 ```
@@ -45,19 +49,19 @@ Paths are relative to `/api`. Resource responses wrap a single object or an arra
 
 `POST /tasks` and `PATCH /tasks/:id` accept `application/json`. Unknown fields and null characters in titles or skill names are invalid.
 
-| Field         | Type              | POST                | PATCH    | Constraints                                                                                 |
-| ------------- | ----------------- | ------------------- | -------- | ------------------------------------------------------------------------------------------- |
-| `title`       | string            | Required            | —        | 1–500 characters after trimming                                                             |
-| `skills`      | string[]          | Defaults to `[]`    | —        | Existing names, each 1–100 characters after trimming. Matching ignores case and duplicates. |
-| `developerId` | integer or `null` | Defaults to `null`  | Optional | Existing developer ID or `null` for no assignee                                             |
-| `status`      | string            | Defaults to `To-do` | Optional | `To-do`, `In-Progress` or `Done`                                                            |
-| `subtasks`    | task[]            | Defaults to `[]`    | —        | Nested creation objects with the same fields and independent defaults                       |
+| Field         | Type              | POST                | PATCH    | Constraints                                                                                             |
+| ------------- | ----------------- | ------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
+| `title`       | string            | Required            | —        | 1–500 characters after trimming                                                                         |
+| `skills`      | string[]          | Defaults to `[]`    | —        | Existing names, each 1–100 characters after trimming. Case, whitespace and duplicate names are ignored. |
+| `developerId` | integer or `null` | Defaults to `null`  | Optional | Existing developer ID or `null` for no assignee                                                         |
+| `status`      | string            | Defaults to `To-do` | Optional | `To-do`, `In-Progress` or `Done`                                                                        |
+| `subtasks`    | task[]            | Defaults to `[]`    | —        | Nested creation objects with the same fields and independent defaults                                   |
 
 Submit one new root and its nested `subtasks` in a single POST. Nesting defines the relationships. The server generates all IDs and rejects client-supplied `id` and `parentId`. Omit `subtasks` or use `[]` for a leaf.
 
 `GET /tasks/constraints` returns `{ "data": { "maxDepth": 5, "maxTasks": 20 } }` by default. Depth counts the root as level 1. The task count includes the root and all descendants in one POST. The task count is an application-level creation limit and is separate from Express's JSON request-size limit.
 
-Each task has its own skills, assignee and status. Nothing is inherited or combined across levels. An assignee must have **all skills required by that task**. With no requirements, any existing developer qualifies. Omitted or empty skills currently mean no requirements. LLM skill identification is deferred.
+Each task has its own skills, assignee and status. Nothing is inherited or combined across levels. An assignee must have **all skills required by that task**. On POST, omitting `skills` or sending `[]` requests automatic identification and requires an omitted or null `developerId`. Providing explicit skills skips Gemini for that node. Violating these rules rejects the entire request with HTTP 400.
 
 PATCH requires `developerId`, `status` or both. Omitted fields retain their values. An invalid combined update changes neither field. Complete tasks from the leaves up. To reopen a subtask, first reopen any completed ancestors from the root down. Status changes never propagate.
 
@@ -67,7 +71,7 @@ PATCH requires `developerId`, `status` or both. Omitted fields retain their valu
 | `PATCH /tasks/:id` | `{"status":"In-Progress"}`                                                          |
 | `PATCH /tasks/:id` | `{"developerId":null}`                                                              |
 
-**Single Save example.** The parent requires Frontend, the first child requires Backend and the other tasks have no skill requirements. All four can be drafted before any task has a database ID.
+**Single Save example.** The parent requires Frontend, the first child requires Backend and the remaining two tasks independently enter background processing. All four can be drafted before any task has a database ID.
 
 ```json
 {
@@ -101,6 +105,7 @@ PATCH requires `developerId`, `status` or both. Omitted fields retain their valu
     "subtasks": [],
     "title": "Connect the dashboard",
     "status": "To-do",
+    "skillGenerationStatus": "not_required",
     "developerId": 3,
     "assignee": { "id": 3, "name": "Carol" },
     "skills": [
@@ -137,7 +142,7 @@ The [React shell](frontend/src/App.tsx) sets up Ant Design for shared UI configu
 
 Express 5 forwards rejected async route handlers to shared error middleware, keeping HTTP error mapping out of the services. Zod validates external input and supplies the task service's TypeScript types from the same [request schemas](backend/src/schemas/taskSchemas.ts).
 
-The [task service](backend/src/services/taskService.ts) resolves skill names on creation and reads stored requirements on reassignment. Both paths use the same [eligibility rule](backend/src/domain/assignmentRules.ts) to compare skill IDs before the write transaction. This relies on task requirements and developer skills being immutable through the API. Direct database writes can bypass the rule.
+The [task service](backend/src/services/taskService.ts) resolves skill names on creation and reads stored requirements on reassignment. Both paths use the same [eligibility rule](backend/src/domain/assignmentRules.ts) to compare skill IDs before the write transaction. Eligibility is checked only after requirements are known. The API cannot change those requirements or developer qualifications afterwards. Direct database writes can bypass the rule.
 
 ### Data integrity
 
@@ -155,25 +160,52 @@ Developers and tasks reference the same skill records through separate junction 
 
 ### Part 4 — Task hierarchy
 
-**Assessment requirements.** Subtasks have the same properties as tasks (4.1). Completion requires all descendants to be Done (4.2). The frontend supports drafting and saving a complete hierarchy in one request (4.3). Persisted hierarchy presentation in the Task List is deferred to a later change.
+**Assessment requirements.** Subtasks have the same properties as tasks (4.1). Completion requires all descendants to be Done (4.2). The frontend supports drafting and saving a complete hierarchy in one request (4.3). The Task List displays the saved hierarchy.
 
 **Backend assumptions and design decisions**
 
 - **Validation.** To avoid a database lookup per task, the service fetches all requested skills in one query and all referenced developers in another. It skips either query when unnecessary. Each assignee is checked against that task's own requirements.
 - **Atomic creation.** After validation, one transaction inserts parents before children so each child can reference its parent's generated ID. Skill links are inserted together. A failed write rolls back the entire tree.
 - **Hierarchy and deletion.** An indexed nullable `tasks.parent_id` keeps existing tasks as roots. A foreign key, self-reference check and trigger enforce parent-first inserts and immutable links, preventing cycles. Database deletion cascades through the selected subtree and its skill links. Shared developers, skills and surviving task statuses are unchanged.
-- **Limits.** The wireframe's three levels are illustrative. The configured depth (default 5, range 3–10) and 20 tasks per POST including the root bound creation work. The count was reduced from 100 in preparation for Part 5, where skill classification may call an external LLM once per task. This is an engineering assumption, not a measured capacity guarantee. Express's JSON request-size protection remains a separate transport limit. Reads always return the complete branch.
+- **Limits.** The wireframe's three levels are illustrative. The configured depth (default 5, range 3–10) and 20 tasks per POST including the root bound creation work. Each title can contain up to 500 characters. Express's JSON request-size protection remains a separate transport limit. Reads always return the complete branch.
 - **Frontend draft identity and presentation.** The creation page keeps draft nodes in an in-memory tree with stable internal keys and stores fields in one Ant Design form. A `useTaskDraft` hook owns tree changes, count and collapse state; keys do not depend on titles or sibling positions and are never sent as task identifiers. The UI does not add visible hierarchical numbering or permanent user-facing task IDs. Nested cards use progressive indentation. Collapse hides the clicked task's fields and full descendant branch while leaving its card header visible; the hidden subtree remains mounted for validation. The frontend reads limits from `GET /tasks/constraints` and blocks creation if that information is unavailable.
 - **Draft removal.** Removing a non-empty subtask confirms that the complete descendant subtree will be discarded. Empty subtasks can be removed directly. Descendants are not promoted, and no persisted deletion API is involved.
 - **Creation validation and errors.** Every task is validated before the single POST. Developer eligibility is task-specific. Done status requires all descendants to be Done; parent status is never changed automatically. Backend task paths are returned in `error.details` so nested failures can be associated with the matching draft node. A failed request keeps the draft available for correction and retry.
-- **Part 5 compatibility.** Skills remain optional and independent for each task. The single hierarchy request and limits bound future classification to at most 20 task titles, each at most 500 characters. LLM integration and background processing are not included here.
-- **Scope and limitations.** This change supports creation of new hierarchies only. Appending subtasks to persisted tasks, persisted task deletion, reparenting, and Task List hierarchy presentation are deferred. Since persisted tasks cannot be extended through this workflow, the per-creation count also bounds the size of hierarchies constructible through the current UI.
+- **Scope and limitations.** Appending subtasks to persisted tasks, persisted task deletion and reparenting are deferred. The per-creation count also bounds the size of hierarchies constructible through the current UI.
 - **Verification.** Frontend tests cover creation through 20 draft nodes and the backend integration suite covers 20 tasks with 500-character titles. These tests verify supported cases; no separate browser responsiveness benchmark or capacity guarantee has been established.
 - **Reads.** The unpaginated list uses one joined query and assembles trees in linear time. PostgreSQL's recursive CTEs retrieve a single branch in one query. The existing SQL client supports both queries without a separate tree library.
 - **Completion.** The API maintains the rule continuously. A task can start Done only if every descendant starts Done. Reopening requires an open parent. Checking each direct relationship at creation and on changes covers all levels. Repeating a status is allowed, and assignment changes remain independent.
 - **Concurrency.** A status PATCH locks the immediate parent, if any, then the target. Reopening checks the locked parent. Completion uses a fresh Read Committed query after locking to see any child changes committed while waiting. This serializes competing updates on adjacent tasks. Direct SQL writes can bypass the application rule.
 
 **Deferred operations.** There is no append, reparent or delete API. A future append operation should require reopening a completed parent first. A future delete UI should confirm descendant removal.
+
+### Part 5 — Automatic skill identification
+
+Part 5 requires the backend to identify skills from each new task or subtask title when the user leaves skills blank. The following choices cover details the brief leaves open.
+
+**Prefer existing skills.** We interpret “generate” as allowing new skills. The [prompt](backend/src/prompts/skillGeneration.ts) asks Gemini to classify each title independently and reuse applicable names. If Gemini mixes known and new names for one title, the backend keeps only matches from the existing skills sent in that request. For example, with just the seed skills, `["Backend", "SQL"]` becomes `["Backend"]`. If none match, the backend saves the proposed skills for reuse. Generation never grants qualifications. If no developer has every required skill, the Task List disables assignment and explains why.
+
+**Save first and assign later.** The same PostgreSQL transaction saves the tree and marks each node with omitted or empty skills as pending. POST returns 201 after commit, without waiting for Gemini. Explicit skills bypass generation for that node. The UI and API block assignment while requirements are unknown because a later result could disqualify the assignee. Clearing the last skill also clears the draft assignee. Status changes remain available under the usual hierarchy rules.
+
+| Read-only `skillGenerationStatus` | Meaning                                         | Assignment                                                               |
+| --------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------ |
+| `not_required`                    | Explicit skills or a task created before Part 5 | Requires all listed skills. Legacy tasks with none accept any developer. |
+| `pending`                         | Queued or waiting to retry                      | Blocked                                                                  |
+| `processing`                      | A worker is identifying skills                  | Blocked                                                                  |
+| `completed`                       | Validated skills saved                          | Requires all listed skills                                               |
+| `failed`                          | Requirements remain unknown                     | Blocked                                                                  |
+
+**Background processing.** One [worker](backend/src/services/generationWorker.ts) runs in the API process. Storing work on the task makes it durable across restarts without another queue service. Every two seconds when idle, the worker [claims](backend/src/repositories/generationRepo.ts) up to five titles from the same submission using `FOR UPDATE SKIP LOCKED`. This keeps unrelated submissions separate and limits a 20-task tree to four initial requests. Database locks are released before the network call.
+
+Each claim increments the attempt number and sets a 90-second expiry. The same timestamp schedules retries after a known failure. Only the current, unexpired attempt can write results. Each task commits its skills, links and completed state together. If the process stops, another attempt can reclaim expired work. Gemini may receive the same title twice, but a late response cannot overwrite a newer attempt.
+
+**Gemini and cost controls.** The [client](backend/src/services/gemini.ts) uses Node fetch for one REST operation and Zod for [structured output](https://ai.google.dev/gemini-api/docs/structured-output) and validation. This avoids adding an SDK. The backend sends only request-local IDs, titles and [up to 100 skill names](backend/src/repositories/skillRepo.ts), prioritising seed skills, title matches and recent additions. Instructions are separate from the untrusted input. Calls have a 30-second timeout and 4,096 output tokens. One backend process runs one call at a time, waiting at least `60 / GEMINI_REQUESTS_PER_MINUTE` seconds between calls. Multiple instances would need shared rate limiting.
+
+**Validation and failures.** Each result needs one unambiguous ID and one to five skill names of up to 100 characters each. Names must contain a letter and may include common technical punctuation such as `C++`, `C#` and `.NET`. Missing or duplicate result IDs, empty lists and invalid names fail only the affected task. Duplicate skill names collapse to one link. Unknown IDs are ignored. Blocked or unreadable responses fail the batch. Timeouts, network errors, HTTP 408, 429 and server errors allow up to three total attempts, with 5- and 10-second retry delays subject to request pacing and longer `Retry-After` values. Check `docker compose logs backend` for task IDs, error categories and retries.
+
+**Skill deduplication.** PostgreSQL ignores case and whitespace in the unique skill key, so `Front end` and `Frontend` resolve to one ID. Inserts handle concurrent writers and check all skills in the database, including names omitted from the prompt. The [migration](backend/migrations/003_skill_generation.sql) moves duplicate task and developer links to the oldest matching ID. Rolling back cannot restore merged duplicates.
+
+**Frontend updates.** The Task List polls every three seconds while any task or descendant is pending or processing. An open draft continues following work already seen on the list and refreshes its skill options without clearing form fields. Polling stops when all observed work finishes.
 
 ### Transactions and migrations
 
@@ -212,6 +244,8 @@ Vitest and React Testing Library mount the shell in jsdom. MSW intercepts networ
 
 Local processes use `DATABASE_URL`. Match it to the Compose `POSTGRES_*` settings in `.env`. If the containerised API occupies the same port, stop it with `docker compose stop backend`.
 
+For local migration commands, pass `--envPath ../.env` from `backend/` as shown below. An exported `DATABASE_URL` takes precedence. Check the target before a rollback and use `--dry-run` to preview the selected migration.
+
 ```sh
 cp -n .env.example .env
 docker compose up -d --wait db
@@ -237,6 +271,22 @@ Separate Vitest projects in `backend/` keep `npm run test:unit` independent of P
 
 Compose creates the test database only on a fresh volume. If it is missing, run `docker compose exec db createdb -U postgres task_assignment_test` from the repository root with the configured database owner.
 
+### Part 5 verification
+
+Automated tests simulate Gemini, so they need no key or quota. They cover mixed trees, 20 maximum-length titles, invalid or partial results, retries, concurrent claims, late responses, migration and rollback, skill reuse, assignment checks and UI updates during a save.
+
+For a live check, start with the two seed skills and create a hierarchy with these titles. Leave skills blank except on the last row. Watch the Task List after saving. Each live request uses Gemini quota and results can vary.
+
+| Example                                      | Expected behaviour                                           |
+| -------------------------------------------- | ------------------------------------------------------------ |
+| Responsive homepage for desktop and mobile   | Frontend                                                     |
+| Audit logs for data access and modifications | Backend                                                      |
+| Profile editing and photo upload             | Frontend and Backend                                         |
+| Translate an employee handbook into French   | A new skill such as Translation appears in the creation form |
+| Any title with Backend explicitly selected   | Backend is retained and the title is skipped                 |
+
 ## Limitations
 
+- Schema checks cannot guarantee semantic accuracy or prevent every prompt injection. The prompt includes a limited list of existing skills, so Gemini can miss related skills and suggest similar names.
+- There is no manual retry or retrospective generation. Failed tasks may remain without skills. A future retry action could requeue failed tasks while retaining assignment safeguards. Developer skill management remains separate.
 - The API has no authentication. Compose sets `CORS_ORIGIN` to the frontend origin by default. A local API process reflects the requesting origin when `CORS_ORIGIN` is unset. The default credentials and published ports are intended for local use.
